@@ -1,5 +1,5 @@
 
-# Tally 1.6.2
+# Tally 1.7.0
 
 Tally est un petit compteur Android open source, hors ligne et sans compte, pensé pour une utilisation rapide sur le terrain.
 
