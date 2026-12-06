@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     private LinearLayout screenContainer;
     private LinearLayout bottomNavigation;
     private String currentTab = "count";
+    private String tabBeforeSiera = "count";
     private ArrayList<String> tabOrder = new ArrayList<>(Arrays.asList("count", "people", "siera", "settings"));
 
     private final CounterItem[] counters = new CounterItem[]{
@@ -507,6 +508,7 @@ public class MainActivity extends Activity {
                 ImageView icon = new ImageView(this);
                 icon.setImageResource(R.drawable.ic_motorway);
                 icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                icon.setColorFilter(selected ? palette.accentStart : palette.muted);
                 icon.setAlpha(selected ? 1f : 0.82f);
                 tab.addView(icon, new LinearLayout.LayoutParams(dp(27), dp(27)));
             } else {
@@ -532,6 +534,9 @@ public class MainActivity extends Activity {
             bottomNavigation.addView(tab, params);
             tab.setOnClickListener(view -> {
                 if (!currentTab.equals(tabId)) {
+                    if ("siera".equals(tabId) && !"siera".equals(currentTab)) {
+                        tabBeforeSiera = currentTab;
+                    }
                     if ("siera".equals(currentTab)) resetEmergencyFlowState();
                     currentTab = tabId;
                     renderCurrentTab();
@@ -550,13 +555,6 @@ public class MainActivity extends Activity {
         decor.addView(ground, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        ImageView mascot = new ImageView(this);
-        mascot.setImageResource(R.drawable.dog_malinois_pixel);
-        mascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout.LayoutParams mascotParams = new FrameLayout.LayoutParams(dp(48), dp(58),
-                Gravity.BOTTOM | Gravity.START);
-        mascotParams.leftMargin = dp(18);
-        decor.addView(mascot, mascotParams);
         return decor;
     }
 
@@ -778,20 +776,15 @@ public class MainActivity extends Activity {
         historyTitle.setLetterSpacing(0.12f);
         historyHeader.addView(historyTitle, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView sieraReset = text("↺  Réinitialiser", 12,
-                records.isEmpty() ? palette.muted : palette.accentStart, Typeface.BOLD);
-        sieraReset.setGravity(Gravity.CENTER);
-        sieraReset.setPadding(dp(9), dp(7), dp(9), dp(7));
-        sieraReset.setBackground(rounded(new int[]{palette.resetBackground}, 11, palette.resetStroke));
-        boolean hasSieraData = !records.isEmpty()
-                || preferences.getLong(KEY_SIERA_ALLOWED, 0L) > 0L
-                || preferences.getLong(KEY_SIERA_REDIRECTED, 0L) > 0L;
-        sieraReset.setEnabled(hasSieraData);
-        sieraReset.setAlpha(hasSieraData ? 1f : 0.45f);
-        sieraReset.setContentDescription("Remettre à zéro les compteurs et l'historique SIERA");
-        historyHeader.addView(sieraReset, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
-        sieraReset.setOnClickListener(view -> showSieraResetConfirmation());
+        TextView sieraBack = text("←", 32, palette.accentStart, Typeface.BOLD);
+        sieraBack.setGravity(Gravity.CENTER);
+        sieraBack.setBackground(rounded(new int[]{palette.optionBackground}, 13, palette.cardStroke));
+        sieraBack.setClickable(true);
+        sieraBack.setFocusable(true);
+        sieraBack.setContentDescription("Retour à l'onglet précédent");
+        sieraBack.setMinimumWidth(dp(52));
+        historyHeader.addView(sieraBack, new LinearLayout.LayoutParams(dp(54), dp(50)));
+        sieraBack.setOnClickListener(view -> returnFromSiera());
         content.addView(historyHeader, historyHeaderParams);
         if (records.isEmpty()) {
             TextView empty = text("Aucun enregistrement pour le moment.", 13, palette.muted, Typeface.NORMAL);
@@ -865,66 +858,15 @@ public class MainActivity extends Activity {
         renderCurrentTab();
     }
 
-    private void showSieraResetConfirmation() {
-        ArrayList<SieraRecord> records = readSieraRecords();
-        long allowed = preferences.getLong(KEY_SIERA_ALLOWED, 0L);
-        long redirected = preferences.getLong(KEY_SIERA_REDIRECTED, 0L);
-        if (records.isEmpty() && allowed == 0L && redirected == 0L) return;
-        android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
-                .setTitle("Réinitialiser SIERA ?")
-                .setMessage("Les compteurs de véhicules et tout l'historique SIERA seront supprimés. Cette action est définitive.")
-                .setNegativeButton("Annuler", (dialog, which) -> dialog.dismiss())
-                .setPositiveButton("Tout réinitialiser", (dialog, which) -> {
-                    preferences.edit()
-                            .putLong(KEY_SIERA_ALLOWED, 0L)
-                            .putLong(KEY_SIERA_REDIRECTED, 0L)
-                            .putString(KEY_SIERA_LOG, "[]")
-                            .apply();
-                    resetEmergencyFlowState();
-                    renderCurrentTab();
-                })
-                .create();
-        styleAlert(alert);
-        alert.show();
-    }
-
-    private ArrayList<SieraRecord> readSieraRecords() {
-        ArrayList<SieraRecord> records = new ArrayList<>();
-        String raw = preferences.getString(KEY_SIERA_LOG, "[]");
-        try {
-            JSONArray array = new JSONArray(raw);
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject object = array.optJSONObject(i);
-                if (object == null) continue;
-                records.add(new SieraRecord(object.optLong("timestamp", 0L),
-                        object.optString("type", "Événement"),
-                        object.optString("motif", ""),
-                        object.optString("description", "")));
-            }
-        } catch (Exception ignored) { }
-        return records;
-    }
-
-    private void saveSieraRecord(SieraRecord record) {
-        ArrayList<SieraRecord> records = readSieraRecords();
-        records.add(0, record);
-        if (records.size() > 500) records = new ArrayList<>(records.subList(0, 500));
-        JSONArray array = new JSONArray();
-        for (SieraRecord item : records) {
-            JSONObject object = new JSONObject();
-            try {
-                object.put("timestamp", item.timestamp);
-                object.put("type", item.type);
-                object.put("motif", item.motif);
-                object.put("description", item.description);
-            } catch (Exception ignored) { }
-            array.put(object);
+    private void returnFromSiera() {
+        resetEmergencyFlowState();
+        String destination = tabBeforeSiera;
+        if (destination == null || destination.isEmpty() || "siera".equals(destination)
+                || !tabOrder.contains(destination)) {
+            destination = tabOrder.contains("people") ? "people" : "count";
         }
-        preferences.edit().putString(KEY_SIERA_LOG, array.toString()).apply();
-    }
-
-    private String formatSieraTimestamp(long timestamp) {
-        return new SimpleDateFormat("dd.MM.yyyy  HH:mm:ss.SSS", Locale.getDefault()).format(new Date(timestamp));
+        currentTab = destination;
+        renderCurrentTab();
     }
 
     private void addSieraHistoryRow(LinearLayout parent, SieraRecord record) {
@@ -1293,7 +1235,6 @@ public class MainActivity extends Activity {
         addSectionLabel(content, "SÉCURITÉ");
         addEmergencyDelaySetting(content);
 
-        addSectionLabel(content, "À PROPOS DE COUNTAROK");
         addAboutCard(content);
 
         scrollView.addView(content);
@@ -1355,7 +1296,7 @@ public class MainActivity extends Activity {
         nameParams.topMargin = dp(14);
         card.addView(appName, nameParams);
 
-        TextView tagline = text("Un petit compteur open source.", 13, palette.muted, Typeface.NORMAL);
+        TextView tagline = text("C’est pour le travail.", 13, palette.muted, Typeface.NORMAL);
         tagline.setGravity(Gravity.CENTER);
         card.addView(tagline);
 
@@ -1543,6 +1484,7 @@ public class MainActivity extends Activity {
             ImageView icon = new ImageView(this);
             icon.setImageResource(R.drawable.ic_motorway);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            icon.setColorFilter(palette.accentStart);
             row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
         } else {
             String tabIcon = "settings".equals(tabId) ? "⚙"
