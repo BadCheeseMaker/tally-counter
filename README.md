@@ -1,4 +1,4 @@
-# Countarok 1.8.2
+# Countarok 1.8.3
 
 Countarok est un compteur Android hors ligne, pensé pour une utilisation rapide sur le terrain.
 
