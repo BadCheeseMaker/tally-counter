@@ -3,11 +3,18 @@ package app.tally.compteur;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.SharedPreferences;
+import android.content.Intent;
+import android.net.Uri;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
@@ -16,8 +23,12 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.MotionEvent;
 import android.view.Window;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.Toast;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -37,25 +48,33 @@ public class MainActivity extends Activity {
     private static final String KEY_ACCENT = "accent";
     private static final String KEY_COUNT_PREFIX = "count_";
     private static final String KEY_TAB_ORDER = "tab_order";
+    private static final String KEY_SIMPLE_COUNT = "simple_count";
+    private static final String KEY_DOG_TAPS = "dog_nose_taps";
+    private static final String KEY_PATTOUNE_UNLOCKED = "pattoune_unlocked";
 
     private SharedPreferences preferences;
     private String selectedThemeId = "night";
     private String selectedAccentId = "violet";
     private ThemePalette palette;
+    private long simpleCount = 0L;
+    private boolean pattouneUnlocked = false;
+    private TextView dogUnlockHint;
 
+    private TextView simpleValueView;
+    private TextView simpleMinusButton;
+    private TextView simplePlusButton;
     private TextView totalView;
     private TextView resetButton;
     private LinearLayout screenContainer;
     private LinearLayout bottomNavigation;
     private String currentTab = "count";
-    private ArrayList<String> tabOrder = new ArrayList<>(Arrays.asList("count", "settings"));
+    private ArrayList<String> tabOrder = new ArrayList<>(Arrays.asList("count", "people", "settings"));
 
     private final CounterItem[] counters = new CounterItem[]{
             new CounterItem("adults", "Adultes", "A"),
             new CounterItem("children", "Enfants", "E"),
             new CounterItem("bicycles", "Vélos", "V"),
-            new CounterItem("dogs", "Chiens", "C"),
-            new CounterItem("accessibility", "Personnes en situation de handicap", "P")
+            new CounterItem("dogs", "Chiens", "C")
     };
 
     private static final class CounterItem {
@@ -185,6 +204,14 @@ public class MainActivity extends Activity {
                         Color.rgb(32, 64, 48), Color.rgb(34, 66, 49), Color.rgb(59, 91, 69),
                         Color.rgb(25, 54, 40), Color.rgb(53, 84, 64), Color.rgb(135, 164, 143),
                         Color.rgb(69, 190, 128), Color.rgb(37, 145, 103), Color.rgb(28, 56, 43), Color.rgb(20, 43, 33));
+            case "pattoune":
+            case "pattounes":
+                return new ThemePalette("pattoune", "Pattounes", "Skin secret · interface complète en pixel art",
+                        Color.rgb(32, 24, 54), Color.rgb(39, 30, 55), Color.rgb(59, 43, 72), Color.rgb(49, 38, 64), Color.rgb(183, 126, 65),
+                        Color.rgb(255, 241, 207), Color.rgb(205, 181, 218), Color.rgb(83, 58, 89), Color.rgb(255, 226, 172),
+                        Color.rgb(75, 53, 82), Color.rgb(71, 51, 79), Color.rgb(193, 139, 73),
+                        Color.rgb(73, 50, 75), Color.rgb(178, 124, 67), Color.rgb(177, 157, 194),
+                        Color.rgb(137, 194, 62), Color.rgb(79, 143, 48), Color.rgb(67, 47, 73), Color.rgb(45, 32, 61));
             case "night":
             default:
                 return new ThemePalette("night", "Nuit", "Bleu nuit et violet",
@@ -246,11 +273,16 @@ public class MainActivity extends Activity {
             item.value = Math.max(0L, preferences.getLong(key, 0L));
         }
 
-        // Keep the previous single counter when upgrading: transfer it to Adultes.
-        if (!hasSavedCategories && preferences.contains(KEY_OLD_COUNT)) {
-            counters[0].value = Math.max(0L, preferences.getLong(KEY_OLD_COUNT, 0L));
-            saveCounter(counters[0]);
+        // The old single counter is kept as the default Compteur tab on upgrade.
+        if (preferences.contains(KEY_SIMPLE_COUNT)) {
+            simpleCount = Math.max(0L, preferences.getLong(KEY_SIMPLE_COUNT, 0L));
+        } else {
+            // Avoid duplicating a value already migrated into Adultes by an earlier build.
+            simpleCount = hasSavedCategories ? 0L
+                    : Math.max(0L, preferences.getLong(KEY_OLD_COUNT, 0L));
+            preferences.edit().putLong(KEY_SIMPLE_COUNT, simpleCount).apply();
         }
+        pattouneUnlocked = preferences.getBoolean(KEY_PATTOUNE_UNLOCKED, false);
     }
 
     @Override
@@ -294,17 +326,23 @@ public class MainActivity extends Activity {
     }
 
     private void loadTabOrder() {
-        String saved = preferences.getString(KEY_TAB_ORDER, "count,settings");
+        String saved = preferences.getString(KEY_TAB_ORDER, "count,people,settings");
         ArrayList<String> restored = new ArrayList<>();
         if (saved != null) {
             for (String id : saved.split(",")) {
                 String value = id.trim();
-                if (("count".equals(value) || "settings".equals(value)) && !restored.contains(value)) {
+                if (("count".equals(value) || "people".equals(value) || "settings".equals(value))
+                        && !restored.contains(value)) {
                     restored.add(value);
                 }
             }
         }
-        if (!restored.contains("count")) restored.add("count");
+        if (!restored.contains("count")) restored.add(0, "count");
+        if (!restored.contains("people")) {
+            int settingsIndex = restored.indexOf("settings");
+            if (settingsIndex >= 0) restored.add(settingsIndex, "people");
+            else restored.add("people");
+        }
         if (!restored.contains("settings")) restored.add("settings");
         tabOrder = restored;
     }
@@ -321,17 +359,26 @@ public class MainActivity extends Activity {
     private void buildInterface() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(gradient(
-                new int[]{palette.backgroundTop, palette.backgroundBottom},
-                GradientDrawable.Orientation.TOP_BOTTOM, 0, 0));
+        if (isPattounesSkin()) {
+            BitmapDrawable pixelBackground = new BitmapDrawable(getResources(),
+                    BitmapFactory.decodeResource(getResources(), R.drawable.pattoune_background));
+            pixelBackground.setTileModeXY(Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+            pixelBackground.setFilterBitmap(false);
+            root.setBackground(pixelBackground);
+        } else {
+            root.setBackground(gradient(
+                    new int[]{palette.backgroundTop, palette.backgroundBottom},
+                    GradientDrawable.Orientation.TOP_BOTTOM, 0, 0));
+        }
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setPadding(dp(20), dp(12), dp(20), dp(10));
 
-        TextView brandMark = text("+", 25, Color.WHITE, Typeface.BOLD);
+        TextView brandMark = text(isPattounesSkin() ? "" : "+", isPattounesSkin() ? 22 : 25, Color.WHITE, Typeface.BOLD);
         brandMark.setGravity(Gravity.CENTER);
+        if (isPattounesSkin()) setPixelPawIcon(brandMark, 30);
         brandMark.setBackground(rounded(new int[]{palette.accentStart, palette.accentEnd}, 16, 0));
         header.addView(brandMark, new LinearLayout.LayoutParams(dp(46), dp(46)));
 
@@ -348,6 +395,11 @@ public class MainActivity extends Activity {
         screenContainer.setOrientation(LinearLayout.VERTICAL);
         root.addView(screenContainer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        if (isPattounesSkin()) {
+            root.addView(buildPattouneDecoration(), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        }
 
         bottomNavigation = new LinearLayout(this);
         bottomNavigation.setOrientation(LinearLayout.HORIZONTAL);
@@ -366,6 +418,10 @@ public class MainActivity extends Activity {
         screenContainer.removeAllViews();
         totalView = null;
         resetButton = null;
+        simpleValueView = null;
+        simpleMinusButton = null;
+        simplePlusButton = null;
+        dogUnlockHint = null;
         for (CounterItem item : counters) {
             item.valueView = null;
             item.minusButton = null;
@@ -374,8 +430,10 @@ public class MainActivity extends Activity {
 
         if ("settings".equals(currentTab)) {
             buildSettingsScreen(screenContainer);
+        } else if ("people".equals(currentTab)) {
+            buildPeopleScreen(screenContainer);
         } else {
-            buildCounterScreen(screenContainer);
+            buildSimpleCounterScreen(screenContainer);
         }
         buildBottomNavigation();
         refreshCounts();
@@ -395,15 +453,18 @@ public class MainActivity extends Activity {
                     16, selected ? palette.cardStroke : 0));
             tab.setClickable(true);
             tab.setFocusable(true);
-            tab.setContentDescription("Ouvrir l'onglet " + ("settings".equals(tabId) ? "Réglages" : "Comptage"));
+            String tabLabel = "settings".equals(tabId) ? "Réglages"
+                    : "people".equals(tabId) ? "Personnes" : "Compteur";
+            tab.setContentDescription("Ouvrir l'onglet " + tabLabel);
 
-            TextView icon = text("settings".equals(tabId) ? "⚙" : "＋",
-                    22, selected ? palette.accentStart : palette.muted, Typeface.BOLD);
+            String tabIcon = "settings".equals(tabId) ? "⚙"
+                    : "people".equals(tabId) ? "♙" : "＋";
+            TextView icon = text(tabIcon, 22, selected ? palette.accentStart : palette.muted, Typeface.BOLD);
             icon.setGravity(Gravity.CENTER);
             tab.addView(icon, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(27)));
 
-            TextView label = text("settings".equals(tabId) ? "Réglages" : "Comptage",
+            TextView label = text(tabLabel,
                     11, selected ? palette.text : palette.muted,
                     selected ? Typeface.BOLD : Typeface.NORMAL);
             label.setGravity(Gravity.CENTER);
@@ -424,6 +485,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    private FrameLayout buildPattouneDecoration() {
+        FrameLayout decor = new FrameLayout(this);
+        decor.setClipChildren(false);
+        decor.setClipToPadding(false);
+        ImageView ground = new ImageView(this);
+        ground.setImageResource(R.drawable.pattoune_ground);
+        ground.setScaleType(ImageView.ScaleType.FIT_XY);
+        decor.addView(ground, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        ImageView mascot = new ImageView(this);
+        mascot.setImageResource(R.drawable.dog_malinois_pixel);
+        mascot.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        FrameLayout.LayoutParams mascotParams = new FrameLayout.LayoutParams(dp(48), dp(58),
+                Gravity.BOTTOM | Gravity.START);
+        mascotParams.leftMargin = dp(18);
+        decor.addView(mascot, mascotParams);
+        return decor;
+    }
+
     private ScrollView createPageScrollView() {
         ScrollView scrollView = new ScrollView(this);
         scrollView.setFillViewport(true);
@@ -439,7 +520,115 @@ public class MainActivity extends Activity {
         return content;
     }
 
-    private void buildCounterScreen(LinearLayout parent) {
+    private void buildSimpleCounterScreen(LinearLayout parent) {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER);
+        content.setPadding(dp(20), dp(18), dp(20), dp(24));
+
+        LinearLayout totalCard = new LinearLayout(this);
+        totalCard.setOrientation(LinearLayout.VERTICAL);
+        totalCard.setGravity(Gravity.CENTER);
+        totalCard.setPadding(dp(18), dp(22), dp(18), dp(24));
+        totalCard.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 24, palette.cardStroke));
+        totalCard.setElevation(dp(1));
+
+        TextView totalLabel = text("Total", 14, palette.muted, Typeface.BOLD);
+        totalLabel.setGravity(Gravity.CENTER);
+        totalCard.addView(totalLabel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        simpleValueView = text("0", 76, palette.text, Typeface.BOLD);
+        simpleValueView.setGravity(Gravity.CENTER);
+        simpleValueView.setSingleLine(true);
+        simpleValueView.setIncludeFontPadding(false);
+        simpleValueView.setFontFeatureSettings("tnum");
+        LinearLayout.LayoutParams numberParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        numberParams.topMargin = dp(10);
+        totalCard.addView(simpleValueView, numberParams);
+
+        LinearLayout.LayoutParams totalParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        totalParams.topMargin = dp(12);
+        content.addView(totalCard, totalParams);
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams controlsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(104));
+        controlsParams.topMargin = dp(20);
+
+        simpleMinusButton = text("−", 44, palette.text, Typeface.BOLD);
+        simpleMinusButton.setGravity(Gravity.CENTER);
+        simpleMinusButton.setBackground(rounded(new int[]{palette.controlBackground}, 20, palette.controlStroke));
+        simpleMinusButton.setContentDescription("Retirer un appui");
+        simpleMinusButton.setClickable(true);
+        simpleMinusButton.setFocusable(true);
+        simpleMinusButton.setMinimumHeight(dp(96));
+        LinearLayout.LayoutParams minusParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        minusParams.rightMargin = dp(8);
+        controls.addView(simpleMinusButton, minusParams);
+
+        simplePlusButton = text(isPattounesSkin() ? "" : "+", 46, Color.WHITE, Typeface.BOLD);
+        simplePlusButton.setGravity(Gravity.CENTER);
+        if (isPattounesSkin()) setPixelPawIcon(simplePlusButton, 42);
+        simplePlusButton.setBackground(rounded(new int[]{palette.accentStart, palette.accentEnd}, 20, 0));
+        simplePlusButton.setContentDescription("Ajouter un appui");
+        simplePlusButton.setClickable(true);
+        simplePlusButton.setFocusable(true);
+        simplePlusButton.setMinimumHeight(dp(96));
+        simplePlusButton.setForeground(new RippleDrawable(
+                ColorStateList.valueOf(Color.argb(55, 255, 255, 255)), null,
+                rounded(new int[]{Color.WHITE}, 20, 0)));
+        LinearLayout.LayoutParams plusParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        plusParams.leftMargin = dp(8);
+        controls.addView(simplePlusButton, plusParams);
+        content.addView(controls, controlsParams);
+
+        simpleMinusButton.setOnClickListener(view -> {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            if (simpleCount > 0L) {
+                simpleCount--;
+                saveSimpleCount();
+                refreshCounts();
+            }
+        });
+        simplePlusButton.setOnClickListener(view -> {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            if (simpleCount < Long.MAX_VALUE) {
+                simpleCount++;
+                saveSimpleCount();
+                refreshCounts();
+            }
+            view.animate().cancel();
+            view.setScaleX(0.98f);
+            view.setScaleY(0.98f);
+            view.animate().scaleX(1f).scaleY(1f).setDuration(90).start();
+        });
+
+        TextView reset = text("↺  Remettre à zéro", 15, palette.muted, Typeface.BOLD);
+        reset.setGravity(Gravity.CENTER);
+        reset.setBackground(rounded(new int[]{palette.resetBackground}, 16, palette.resetStroke));
+        reset.setClickable(true);
+        reset.setFocusable(true);
+        reset.setPadding(dp(16), dp(15), dp(16), dp(15));
+        LinearLayout.LayoutParams resetParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
+        resetParams.topMargin = dp(14);
+        content.addView(reset, resetParams);
+        reset.setOnClickListener(view -> showSimpleResetConfirmation());
+
+        View spacer = new View(this);
+        content.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1f));
+        parent.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void buildPeopleScreen(LinearLayout parent) {
         ScrollView scrollView = createPageScrollView();
         LinearLayout content = createPageContent();
 
@@ -464,7 +653,7 @@ public class MainActivity extends Activity {
         resetButton.setClickable(true);
         resetButton.setFocusable(true);
         totalHeader.addView(resetButton, new LinearLayout.LayoutParams(dp(50), dp(48)));
-        resetButton.setOnClickListener(view -> showResetConfirmation());
+        resetButton.setOnClickListener(view -> showPeopleResetConfirmation());
         totalCard.addView(totalHeader, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -544,8 +733,10 @@ public class MainActivity extends Activity {
         controls.addView(minus, minusParams);
         item.minusButton = minus;
 
-        TextView plus = text("+", 34, Color.WHITE, Typeface.BOLD);
+        boolean pawMode = isPattounesSkin();
+        TextView plus = text(pawMode ? "" : "+", pawMode ? 27 : 34, Color.WHITE, Typeface.BOLD);
         plus.setGravity(Gravity.CENTER);
+        if (pawMode) setPixelPawIcon(plus, 38);
         plus.setBackground(rounded(new int[]{palette.accentStart, palette.accentEnd}, 16, 0));
         plus.setContentDescription("Ajouter un élément : " + item.label);
         plus.setClickable(true);
@@ -642,9 +833,171 @@ public class MainActivity extends Activity {
             addTabOrderRow(content, tabOrder.get(i), i);
         }
 
+        addSectionLabel(content, "À PROPOS DE TALLY");
+        addAboutCard(content);
+
         scrollView.addView(content);
         parent.addView(scrollView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void addAboutCard(LinearLayout parent) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        card.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 19, palette.cardStroke));
+
+        FrameLayout portraitFrame = new FrameLayout(this);
+        GradientDrawable woodFrame = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(239, 164, 76), Color.rgb(177, 91, 37)});
+        woodFrame.setCornerRadius(0f);
+        woodFrame.setStroke(dp(4), Color.rgb(91, 48, 31));
+        portraitFrame.setBackground(woodFrame);
+        portraitFrame.setPadding(dp(7), dp(7), dp(7), dp(7));
+
+        ImageView dogImage = new ImageView(this);
+        dogImage.setImageResource(R.drawable.dog_malinois_pixel);
+        dogImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        dogImage.setContentDescription("Portrait pixel art du chien mascotte de Tally");
+        dogImage.setClickable(true);
+        dogImage.setFocusable(true);
+        dogImage.setContentDescription("Touchez la truffe dix fois pour débloquer le skin secret Pattounes");
+        dogImage.setOnTouchListener((view, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_UP && isNoseTouched(dogImage, event.getX(), event.getY())) {
+                onDogNoseTapped(dogImage);
+            }
+            // Only the nose is interactive; taps elsewhere on the portrait do nothing.
+            return true;
+        });
+        portraitFrame.addView(dogImage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(206), Gravity.CENTER));
+
+        LinearLayout.LayoutParams frameParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+        card.addView(portraitFrame, frameParams);
+
+        // Plain app text below the portrait: the image itself contains no lettering.
+        TextView boop = text("Boop", 16, palette.text, Typeface.NORMAL);
+        boop.setGravity(Gravity.CENTER);
+        boop.setLetterSpacing(0.02f);
+        LinearLayout.LayoutParams boopParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        boopParams.topMargin = dp(8);
+        boopParams.bottomMargin = dp(2);
+        card.addView(boop, boopParams);
+
+        TextView appName = text("Tally", 22, palette.text, Typeface.BOLD);
+        appName.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams nameParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nameParams.topMargin = dp(14);
+        card.addView(appName, nameParams);
+
+        TextView tagline = text("Un petit compteur open source.", 13, palette.muted, Typeface.NORMAL);
+        tagline.setGravity(Gravity.CENTER);
+        card.addView(tagline);
+
+        TextView developer = text("Développé par BadCheeseMaker", 13, palette.text, Typeface.NORMAL);
+        developer.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams developerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        developerParams.topMargin = dp(10);
+        card.addView(developer, developerParams);
+
+        LinearLayout githubRow = new LinearLayout(this);
+        githubRow.setOrientation(LinearLayout.HORIZONTAL);
+        githubRow.setGravity(Gravity.CENTER);
+        githubRow.setPadding(dp(8), dp(8), dp(8), dp(8));
+        githubRow.setBackground(rounded(new int[]{palette.optionBackground}, 12, palette.cardStroke));
+        githubRow.setClickable(true);
+        githubRow.setFocusable(true);
+        ImageView githubIcon = new ImageView(this);
+        githubIcon.setImageResource(R.drawable.ic_github);
+        githubIcon.setColorFilter(palette.text);
+        githubRow.addView(githubIcon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        TextView githubLabel = text("Code source sur GitHub ↗", 13, palette.text, Typeface.BOLD);
+        LinearLayout.LayoutParams githubLabelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        githubLabelParams.leftMargin = dp(9);
+        githubRow.addView(githubLabel, githubLabelParams);
+        LinearLayout.LayoutParams githubParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        githubParams.topMargin = dp(12);
+        card.addView(githubRow, githubParams);
+        githubRow.setOnClickListener(view -> openGitHubRepository());
+
+        TextView license = text("Licence MIT · Gratuit · Hors ligne", 11, palette.muted, Typeface.NORMAL);
+        license.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams licenseParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        licenseParams.topMargin = dp(9);
+        card.addView(license, licenseParams);
+
+        dogUnlockHint = text(pattouneUnlocked
+                        ? "🐾 Skin Pattounes débloqué ! Retrouve-le tout en bas des thèmes dans Réglages → Personnalisation."
+                        : "10 touches sur la truffe pour débloquer le skin secret…",
+                12, palette.accentStart, Typeface.BOLD);
+        dogUnlockHint.setGravity(Gravity.CENTER);
+        dogUnlockHint.setPadding(dp(6), dp(10), dp(6), dp(3));
+        card.addView(dogUnlockHint);
+
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardParams.topMargin = dp(8);
+        parent.addView(card, cardParams);
+    }
+
+    private void openGitHubRepository() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://github.com/BadCheeseMaker/tally-counter"));
+            startActivity(intent);
+        } catch (Exception ignored) {
+            Toast.makeText(this, "Impossible d'ouvrir GitHub sur cet appareil.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean isNoseTouched(ImageView dogImage, float touchX, float touchY) {
+        if (dogImage.getDrawable() == null || dogImage.getWidth() == 0 || dogImage.getHeight() == 0) {
+            return false;
+        }
+        RectF imageBounds = new RectF(0f, 0f,
+                dogImage.getDrawable().getIntrinsicWidth(),
+                dogImage.getDrawable().getIntrinsicHeight());
+        dogImage.getImageMatrix().mapRect(imageBounds);
+        if (imageBounds.width() <= 0f || imageBounds.height() <= 0f
+                || !imageBounds.contains(touchX, touchY)) return false;
+
+        float imageX = (touchX - imageBounds.left) / imageBounds.width();
+        float imageY = (touchY - imageBounds.top) / imageBounds.height();
+        // Hit target follows the nose on the centered Malinois sprite, not the whole photo.
+        return imageX >= 0.34f && imageX <= 0.69f
+                && imageY >= 0.68f && imageY <= 0.91f;
+    }
+
+    private void onDogNoseTapped(ImageView dogImage) {
+        dogImage.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        dogImage.animate().cancel();
+        dogImage.setScaleX(1f);
+        dogImage.setScaleY(1f);
+        dogImage.setRotation(0f);
+        dogImage.animate().rotation(-2.5f).scaleX(0.97f).scaleY(0.97f).setDuration(85)
+                .withEndAction(() -> dogImage.animate().rotation(0f).scaleX(1f).scaleY(1f)
+                        .setDuration(180).start()).start();
+        int taps = preferences.getInt(KEY_DOG_TAPS, 0) + 1;
+        preferences.edit().putInt(KEY_DOG_TAPS, taps).apply();
+        if (!pattouneUnlocked && taps >= 10) {
+            pattouneUnlocked = true;
+            preferences.edit().putBoolean(KEY_PATTOUNE_UNLOCKED, true).apply();
+            if (dogUnlockHint != null) {
+                dogUnlockHint.setText("🐾 Skin Pattounes débloqué ! Retrouve-le tout en bas des thèmes dans Réglages → Personnalisation.");
+            }
+            Toast.makeText(this, "Skin secret débloqué : Pattounes 🐾", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private boolean isPattounesSkin() {
+        return "pattoune".equals(selectedThemeId) || "pattounes".equals(selectedThemeId);
     }
 
     private String getCurrentThemeLabel() {
@@ -662,13 +1015,15 @@ public class MainActivity extends Activity {
         row.setPadding(dp(13), dp(8), dp(10), dp(8));
         row.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 17, palette.cardStroke));
 
-        TextView icon = text("settings".equals(tabId) ? "⚙" : "＋",
-                22, palette.accentStart, Typeface.BOLD);
+        String tabLabel = "settings".equals(tabId) ? "Réglages"
+                : "people".equals(tabId) ? "Personnes" : "Compteur";
+        String tabIcon = "settings".equals(tabId) ? "⚙"
+                : "people".equals(tabId) ? "♙" : "＋";
+        TextView icon = text(tabIcon, 22, palette.accentStart, Typeface.BOLD);
         icon.setGravity(Gravity.CENTER);
         row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(48)));
 
-        TextView label = text("settings".equals(tabId) ? "Réglages" : "Comptage",
-                15, palette.text, Typeface.BOLD);
+        TextView label = text(tabLabel, 15, palette.text, Typeface.BOLD);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         labelParams.leftMargin = dp(8);
@@ -736,6 +1091,11 @@ public class MainActivity extends Activity {
         addDialogThemeRow(content, dialog, "light");
         addDialogThemeRow(content, dialog, "ocean");
         addDialogThemeRow(content, dialog, "forest");
+        // The hidden full pixel-art skin is always the last theme option.
+        if (pattouneUnlocked) {
+            addSectionLabel(content, "SKIN SECRET");
+            addDialogThemeRow(content, dialog, "pattoune");
+        }
 
         addSectionLabel(content, "COULEUR DES ACCENTS");
         addDialogAccentRow(content, dialog, "violet");
@@ -790,8 +1150,10 @@ public class MainActivity extends Activity {
         GradientDrawable swatchDrawable = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[]{option.backgroundTop, option.accentStart});
-        swatchDrawable.setShape(GradientDrawable.OVAL);
-        swatchDrawable.setStroke(dp(1), option.cardStroke);
+        swatchDrawable.setShape("pattoune".equals(themeId)
+                ? GradientDrawable.RECTANGLE : GradientDrawable.OVAL);
+        swatchDrawable.setCornerRadius("pattoune".equals(themeId) ? 0f : dp(18));
+        swatchDrawable.setStroke(dp(isPattounesSkin() ? 2 : 1), option.cardStroke);
         swatch.setBackground(swatchDrawable);
         row.addView(swatch, new LinearLayout.LayoutParams(dp(36), dp(36)));
 
@@ -856,8 +1218,10 @@ public class MainActivity extends Activity {
         View swatch = new View(this);
         GradientDrawable swatchDrawable = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR, swatchColors);
-        swatchDrawable.setShape(GradientDrawable.OVAL);
-        swatchDrawable.setStroke(dp(1), palette.cardStroke);
+        swatchDrawable.setShape(isPattounesSkin()
+                ? GradientDrawable.RECTANGLE : GradientDrawable.OVAL);
+        swatchDrawable.setCornerRadius(isPattounesSkin() ? 0f : dp(18));
+        swatchDrawable.setStroke(dp(isPattounesSkin() ? 2 : 1), palette.cardStroke);
         swatch.setBackground(swatchDrawable);
         row.addView(swatch, new LinearLayout.LayoutParams(dp(36), dp(36)));
 
@@ -900,6 +1264,71 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void setPixelPawIcon(TextView target, int sizeDp) {
+        Drawable paw = getDrawable(R.drawable.pattoune_paw);
+        int size = dp(sizeDp);
+        paw.setBounds(0, 0, size, size);
+        target.setCompoundDrawables(null, paw, null, null);
+        target.setCompoundDrawablePadding(0);
+        target.setGravity(Gravity.CENTER);
+        target.setText("");
+    }
+
+    private void saveSimpleCount() {
+        preferences.edit().putLong(KEY_SIMPLE_COUNT, simpleCount).apply();
+    }
+
+    private void showSimpleResetConfirmation() {
+        if (simpleCount == 0L) return;
+        android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
+                .setTitle("Remettre le compteur à zéro ?")
+                .setMessage("Le total du compteur simple sera remis à zéro.")
+                .setNegativeButton("Annuler", (dialog, which) -> dialog.dismiss())
+                .setPositiveButton("Réinitialiser", (dialog, which) -> {
+                    simpleCount = 0L;
+                    saveSimpleCount();
+                    refreshCounts();
+                })
+                .create();
+        styleAlert(alert);
+        alert.show();
+    }
+
+    private void showPeopleResetConfirmation() {
+        if (getTotal() == 0L) return;
+        android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
+                .setTitle("Réinitialiser le comptage ?")
+                .setMessage("Les compteurs Adultes, Enfants, Vélos et Chiens seront remis à zéro.")
+                .setNegativeButton("Annuler", (dialog, which) -> dialog.dismiss())
+                .setPositiveButton("Réinitialiser", (dialog, which) -> {
+                    for (CounterItem item : counters) {
+                        item.value = 0L;
+                        saveCounter(item);
+                    }
+                    refreshCounts();
+                })
+                .create();
+        styleAlert(alert);
+        alert.show();
+    }
+
+    private void styleAlert(android.app.AlertDialog alert) {
+        alert.setOnShowListener(dialog -> {
+            int titleId = getResources().getIdentifier("alertTitle", "id", "android");
+            TextView titleView = alert.findViewById(titleId);
+            TextView messageView = alert.findViewById(android.R.id.message);
+            if (titleView != null) titleView.setTextColor(palette.text);
+            if (messageView != null) messageView.setTextColor(palette.muted);
+            if (alert.getWindow() != null) {
+                alert.getWindow().setBackgroundDrawable(new ColorDrawable(palette.dialogBackground));
+            }
+            android.widget.Button negative = alert.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
+            android.widget.Button positive = alert.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+            if (negative != null) negative.setTextColor(palette.muted);
+            if (positive != null) positive.setTextColor(palette.accentStart);
+        });
+    }
+
     private void increment(CounterItem item) {
         if (item.value < Long.MAX_VALUE) {
             item.value++;
@@ -932,6 +1361,20 @@ public class MainActivity extends Activity {
     private void refreshCounts() {
         NumberFormat formatter = NumberFormat.getIntegerInstance(Locale.getDefault());
         long total = getTotal();
+        if (simpleValueView != null) {
+            simpleValueView.setText(formatter.format(simpleCount));
+            simpleValueView.setTextSize(simpleCount >= 100_000_000L ? 54f
+                    : simpleCount >= 10_000_000L ? 62f
+                    : simpleCount >= 1_000_000L ? 68f : 76f);
+        }
+        if (simpleMinusButton != null) {
+            simpleMinusButton.setEnabled(simpleCount > 0L);
+            simpleMinusButton.setAlpha(simpleCount > 0L ? 1f : 0.38f);
+        }
+        if (simplePlusButton != null) {
+            simplePlusButton.setEnabled(simpleCount < Long.MAX_VALUE);
+            simplePlusButton.setAlpha(simpleCount < Long.MAX_VALUE ? 1f : 0.45f);
+        }
         if (totalView != null) {
             totalView.setText(formatter.format(total));
             totalView.setTextSize(total >= 100_000_000L ? 38f
@@ -962,34 +1405,8 @@ public class MainActivity extends Activity {
     }
 
     private void showResetConfirmation() {
-        if (getTotal() == 0L) return;
-        android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
-                .setTitle("Tout remettre à zéro ?")
-                .setMessage("Les compteurs Adultes, Enfants, Vélos, Chiens et Personnes en situation de handicap seront remis à zéro.")
-                .setNegativeButton("Annuler", (dialog, which) -> dialog.dismiss())
-                .setPositiveButton("Réinitialiser", (dialog, which) -> {
-                    for (CounterItem item : counters) {
-                        item.value = 0L;
-                        saveCounter(item);
-                    }
-                    refreshCounts();
-                })
-                .create();
-        alert.setOnShowListener(dialog -> {
-            int titleId = getResources().getIdentifier("alertTitle", "id", "android");
-            TextView titleView = alert.findViewById(titleId);
-            TextView messageView = alert.findViewById(android.R.id.message);
-            if (titleView != null) titleView.setTextColor(palette.text);
-            if (messageView != null) messageView.setTextColor(palette.muted);
-            if (alert.getWindow() != null) {
-                alert.getWindow().setBackgroundDrawable(new ColorDrawable(palette.dialogBackground));
-            }
-            android.widget.Button negative = alert.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
-            android.widget.Button positive = alert.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
-            if (negative != null) negative.setTextColor(palette.muted);
-            if (positive != null) positive.setTextColor(palette.accentStart);
-        });
-        alert.show();
+        if ("count".equals(currentTab)) showSimpleResetConfirmation();
+        else showPeopleResetConfirmation();
     }
 
     private TextView text(String value, float sizeSp, int color, int style) {
@@ -997,7 +1414,7 @@ public class MainActivity extends Activity {
         view.setText(value);
         view.setTextSize(sizeSp);
         view.setTextColor(color);
-        view.setTypeface(Typeface.create("sans-serif", style));
+        view.setTypeface(Typeface.create(isPattounesSkin() ? "monospace" : "sans-serif", style));
         return view;
     }
 
@@ -1015,16 +1432,18 @@ public class MainActivity extends Activity {
         } else {
             drawable = new GradientDrawable(GradientDrawable.Orientation.TL_BR, colors);
         }
-        drawable.setCornerRadius(dp(radiusDp));
-        if (strokeColor != 0) drawable.setStroke(dp(1), strokeColor);
+        boolean pixelSkin = isPattounesSkin();
+        drawable.setCornerRadius(pixelSkin ? 0f : dp(radiusDp));
+        if (strokeColor != 0) drawable.setStroke(dp(pixelSkin ? 2 : 1), strokeColor);
         return drawable;
     }
 
     private GradientDrawable gradient(int[] colors, GradientDrawable.Orientation orientation,
                                       int radiusDp, int strokeColor) {
         GradientDrawable drawable = new GradientDrawable(orientation, colors);
-        drawable.setCornerRadius(dp(radiusDp));
-        if (strokeColor != 0) drawable.setStroke(dp(1), strokeColor);
+        boolean pixelSkin = isPattounesSkin();
+        drawable.setCornerRadius(pixelSkin ? 0f : dp(radiusDp));
+        if (strokeColor != 0) drawable.setStroke(dp(pixelSkin ? 2 : 1), strokeColor);
         return drawable;
     }
 
