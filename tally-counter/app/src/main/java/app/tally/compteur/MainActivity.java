@@ -858,6 +858,46 @@ public class MainActivity extends Activity {
         renderCurrentTab();
     }
 
+    private ArrayList<SieraRecord> readSieraRecords() {
+        ArrayList<SieraRecord> records = new ArrayList<>();
+        String raw = preferences.getString(KEY_SIERA_LOG, "[]");
+        try {
+            JSONArray array = new JSONArray(raw);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) continue;
+                records.add(new SieraRecord(object.optLong("timestamp", 0L),
+                        object.optString("type", "Événement"),
+                        object.optString("motif", ""),
+                        object.optString("description", "")));
+            }
+        } catch (Exception ignored) { }
+        return records;
+    }
+
+    private void saveSieraRecord(SieraRecord record) {
+        ArrayList<SieraRecord> records = readSieraRecords();
+        records.add(0, record);
+        if (records.size() > 500) records = new ArrayList<>(records.subList(0, 500));
+        JSONArray array = new JSONArray();
+        for (SieraRecord item : records) {
+            JSONObject object = new JSONObject();
+            try {
+                object.put("timestamp", item.timestamp);
+                object.put("type", item.type);
+                object.put("motif", item.motif);
+                object.put("description", item.description);
+            } catch (Exception ignored) { }
+            array.put(object);
+        }
+        preferences.edit().putString(KEY_SIERA_LOG, array.toString()).apply();
+    }
+
+    private String formatSieraTimestamp(long timestamp) {
+        return new SimpleDateFormat("dd.MM.yyyy  HH:mm:ss.SSS", Locale.getDefault()).format(new Date(timestamp));
+    }
+
+
     private void returnFromSiera() {
         resetEmergencyFlowState();
         String destination = tabBeforeSiera;
