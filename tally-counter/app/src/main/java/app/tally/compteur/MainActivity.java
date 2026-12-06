@@ -12,12 +12,14 @@ import android.graphics.Typeface;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.BitmapFactory;
+import android.graphics.Bitmap;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
+import android.os.CountDownTimer;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -28,6 +30,8 @@ import android.view.Window;
 import android.widget.LinearLayout;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.EditText;
+import android.widget.Button;
 import android.widget.Toast;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -36,6 +40,10 @@ import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.Date;
+import java.text.SimpleDateFormat;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * A small, offline counting tool for everyday field use.
@@ -51,6 +59,10 @@ public class MainActivity extends Activity {
     private static final String KEY_SIMPLE_COUNT = "simple_count";
     private static final String KEY_DOG_TAPS = "dog_nose_taps";
     private static final String KEY_PATTOUNE_UNLOCKED = "pattoune_unlocked";
+    private static final String KEY_SIERA_LOG = "siera_log_v1";
+    private static final String KEY_SIERA_ALLOWED = "siera_allowed_count";
+    private static final String KEY_SIERA_REDIRECTED = "siera_redirected_count";
+    private static final String KEY_EMERGENCY_DELAY = "emergency_delay_seconds";
 
     private SharedPreferences preferences;
     private String selectedThemeId = "night";
@@ -58,7 +70,12 @@ public class MainActivity extends Activity {
     private ThemePalette palette;
     private long simpleCount = 0L;
     private boolean pattouneUnlocked = false;
-    private TextView dogUnlockHint;
+    private int emergencyDelaySeconds = 5;
+    private CountDownTimer emergencyTimer;
+    private boolean emergencyWaiting = false;
+    private boolean emergencyReady = false;
+    private TextView emergencyButton;
+    private TextView emergencyCancelButton;
 
     private TextView simpleValueView;
     private TextView simpleMinusButton;
@@ -68,14 +85,27 @@ public class MainActivity extends Activity {
     private LinearLayout screenContainer;
     private LinearLayout bottomNavigation;
     private String currentTab = "count";
-    private ArrayList<String> tabOrder = new ArrayList<>(Arrays.asList("count", "people", "settings"));
+    private ArrayList<String> tabOrder = new ArrayList<>(Arrays.asList("count", "people", "siera", "settings"));
 
     private final CounterItem[] counters = new CounterItem[]{
             new CounterItem("adults", "Adultes", "A"),
             new CounterItem("children", "Enfants", "E"),
-            new CounterItem("bicycles", "Vélos", "V"),
             new CounterItem("dogs", "Chiens", "C")
     };
+
+    private static final class SieraRecord {
+        final long timestamp;
+        final String type;
+        final String motif;
+        final String description;
+
+        SieraRecord(long timestamp, String type, String motif, String description) {
+            this.timestamp = timestamp;
+            this.type = type;
+            this.motif = motif == null ? "" : motif;
+            this.description = description == null ? "" : description;
+        }
+    }
 
     private static final class CounterItem {
         final String id;
@@ -163,8 +193,8 @@ public class MainActivity extends Activity {
     private ThemePalette getPalette(String id) {
         if ("system".equals(id)) {
             ThemePalette base = getPalette(isSystemInDarkMode() ? "night" : "light");
-            return new ThemePalette(base.id, "Système (auto)",
-                    "Suit le mode clair ou sombre d'Android",
+            return new ThemePalette(base.id, "Auto",
+                    "Suit le mode clair/sombre de l'appareil",
                     base.backgroundTop, base.backgroundBottom,
                     base.cardTop, base.cardBottom, base.cardStroke,
                     base.text, base.muted, base.tagBackground, base.tagText,
@@ -206,7 +236,7 @@ public class MainActivity extends Activity {
                         Color.rgb(69, 190, 128), Color.rgb(37, 145, 103), Color.rgb(28, 56, 43), Color.rgb(20, 43, 33));
             case "pattoune":
             case "pattounes":
-                return new ThemePalette("pattoune", "Pattounes", "Skin secret · interface complète en pixel art",
+                return new ThemePalette("pattoune", "Pattounes", "",
                         Color.rgb(32, 24, 54), Color.rgb(39, 30, 55), Color.rgb(59, 43, 72), Color.rgb(49, 38, 64), Color.rgb(183, 126, 65),
                         Color.rgb(255, 241, 207), Color.rgb(205, 181, 218), Color.rgb(83, 58, 89), Color.rgb(255, 226, 172),
                         Color.rgb(75, 53, 82), Color.rgb(71, 51, 79), Color.rgb(193, 139, 73),
@@ -257,12 +287,20 @@ public class MainActivity extends Activity {
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         selectedThemeId = preferences.getString(KEY_THEME, "night");
         selectedAccentId = preferences.getString(KEY_ACCENT, "violet");
+        emergencyDelaySeconds = preferences.getInt(KEY_EMERGENCY_DELAY, 5);
+        if (emergencyDelaySeconds != 3 && emergencyDelaySeconds != 5 && emergencyDelaySeconds != 10) emergencyDelaySeconds = 5;
         loadTabOrder();
         loadCounters();
         palette = resolvePalette(selectedThemeId);
         applySystemBars();
         buildInterface();
         refreshCounts();
+    }
+
+    @Override
+    protected void onPause() {
+        resetEmergencyFlowState();
+        super.onPause();
     }
 
     private void loadCounters() {
@@ -331,7 +369,7 @@ public class MainActivity extends Activity {
         if (saved != null) {
             for (String id : saved.split(",")) {
                 String value = id.trim();
-                if (("count".equals(value) || "people".equals(value) || "settings".equals(value))
+                if (("count".equals(value) || "people".equals(value) || "siera".equals(value) || "settings".equals(value))
                         && !restored.contains(value)) {
                     restored.add(value);
                 }
@@ -342,6 +380,11 @@ public class MainActivity extends Activity {
             int settingsIndex = restored.indexOf("settings");
             if (settingsIndex >= 0) restored.add(settingsIndex, "people");
             else restored.add("people");
+        }
+        if (!restored.contains("siera")) {
+            int settingsIndex = restored.indexOf("settings");
+            if (settingsIndex >= 0) restored.add(settingsIndex, "siera");
+            else restored.add("siera");
         }
         if (!restored.contains("settings")) restored.add("settings");
         tabOrder = restored;
@@ -421,7 +464,8 @@ public class MainActivity extends Activity {
         simpleValueView = null;
         simpleMinusButton = null;
         simplePlusButton = null;
-        dogUnlockHint = null;
+        emergencyButton = null;
+        emergencyCancelButton = null;
         for (CounterItem item : counters) {
             item.valueView = null;
             item.minusButton = null;
@@ -432,9 +476,12 @@ public class MainActivity extends Activity {
             buildSettingsScreen(screenContainer);
         } else if ("people".equals(currentTab)) {
             buildPeopleScreen(screenContainer);
+        } else if ("siera".equals(currentTab)) {
+            buildSieraScreen(screenContainer);
         } else {
             buildSimpleCounterScreen(screenContainer);
         }
+        if (!"siera".equals(currentTab)) resetEmergencyFlowState();
         buildBottomNavigation();
         refreshCounts();
     }
@@ -454,11 +501,13 @@ public class MainActivity extends Activity {
             tab.setClickable(true);
             tab.setFocusable(true);
             String tabLabel = "settings".equals(tabId) ? "Réglages"
-                    : "people".equals(tabId) ? "Personnes" : "Compteur";
+                    : "people".equals(tabId) ? "Personnes"
+                    : "siera".equals(tabId) ? "SIERA" : "Compteur";
             tab.setContentDescription("Ouvrir l'onglet " + tabLabel);
 
             String tabIcon = "settings".equals(tabId) ? "⚙"
-                    : "people".equals(tabId) ? "♙" : "＋";
+                    : "people".equals(tabId) ? "♙"
+                    : "siera".equals(tabId) ? "▣" : "＋";
             TextView icon = text(tabIcon, 22, selected ? palette.accentStart : palette.muted, Typeface.BOLD);
             icon.setGravity(Gravity.CENTER);
             tab.addView(icon, new LinearLayout.LayoutParams(
@@ -478,6 +527,7 @@ public class MainActivity extends Activity {
             bottomNavigation.addView(tab, params);
             tab.setOnClickListener(view -> {
                 if (!currentTab.equals(tabId)) {
+                    if ("siera".equals(currentTab)) resetEmergencyFlowState();
                     currentTab = tabId;
                     renderCurrentTab();
                 }
@@ -679,6 +729,357 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
+    private void buildSieraScreen(LinearLayout parent) {
+        ScrollView scrollView = createPageScrollView();
+        LinearLayout content = createPageContent();
+
+        TextView heading = text("SIERA", 23, palette.text, Typeface.BOLD);
+        content.addView(heading);
+        TextView subtitle = text("Suivi des véhicules et événements", 12, palette.muted, Typeface.NORMAL);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subtitleParams.topMargin = dp(3);
+        content.addView(subtitle, subtitleParams);
+
+        long allowed = preferences.getLong(KEY_SIERA_ALLOWED, 0L);
+        long redirected = preferences.getLong(KEY_SIERA_REDIRECTED, 0L);
+        addSieraActionButton(content, "Véhicules autorisés", allowed, Color.rgb(35, 119, 82),
+                () -> recordSieraVehicle("Véhicule autorisé", true));
+        addSieraActionButton(content, "Véhicules redirigés", redirected, Color.rgb(55, 103, 157),
+                () -> recordSieraVehicle("Véhicule redirigé", false));
+
+        TextView eventButton = text("ÉVÉNEMENT  +", 18, Color.rgb(47, 37, 10), Typeface.BOLD);
+        eventButton.setGravity(Gravity.CENTER);
+        eventButton.setBackground(rounded(new int[]{Color.rgb(244, 190, 58), Color.rgb(231, 163, 38)}, 16,
+                Color.rgb(179, 125, 28)));
+        eventButton.setMinimumHeight(dp(72));
+        eventButton.setClickable(true);
+        eventButton.setFocusable(true);
+        LinearLayout.LayoutParams eventParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(72));
+        eventParams.topMargin = dp(10);
+        content.addView(eventButton, eventParams);
+        eventButton.setOnClickListener(view -> showSieraEventDialog());
+
+        addSectionLabel(content, "HISTORIQUE");
+        ArrayList<SieraRecord> records = readSieraRecords();
+        if (records.isEmpty()) {
+            TextView empty = text("Aucun enregistrement pour le moment.", 13, palette.muted, Typeface.NORMAL);
+            empty.setPadding(dp(4), dp(10), dp(4), dp(14));
+            content.addView(empty);
+        } else {
+            int max = Math.min(records.size(), 40);
+            for (int i = 0; i < max; i++) addSieraHistoryRow(content, records.get(i));
+            if (records.size() > max) {
+                TextView more = text("40 derniers enregistrements affichés", 11, palette.muted, Typeface.NORMAL);
+                more.setGravity(Gravity.CENTER);
+                more.setPadding(0, dp(8), 0, dp(8));
+                content.addView(more);
+            }
+        }
+
+        scrollView.addView(content);
+        parent.addView(scrollView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Keep the emergency control visible at the bottom, even when history is long.
+        LinearLayout emergencyPanel = new LinearLayout(this);
+        emergencyPanel.setOrientation(LinearLayout.VERTICAL);
+        emergencyPanel.setPadding(dp(18), dp(7), dp(18), dp(9));
+        emergencyPanel.setBackgroundColor(palette.backgroundBottom);
+        emergencyButton = text(getEmergencyButtonLabel(), 17, Color.WHITE, Typeface.BOLD);
+        emergencyButton.setGravity(Gravity.CENTER);
+        emergencyButton.setBackground(rounded(new int[]{Color.rgb(190, 35, 45), Color.rgb(150, 22, 32)}, 16,
+                Color.rgb(115, 17, 25)));
+        emergencyButton.setMinimumHeight(dp(62));
+        emergencyButton.setClickable(true);
+        emergencyButton.setFocusable(true);
+        emergencyPanel.addView(emergencyButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(62)));
+        emergencyButton.setOnClickListener(view -> onEmergencyButtonPressed());
+
+        emergencyCancelButton = text("Annuler la préparation", 12, palette.muted, Typeface.BOLD);
+        emergencyCancelButton.setGravity(Gravity.CENTER);
+        emergencyCancelButton.setVisibility(emergencyWaiting || emergencyReady ? View.VISIBLE : View.GONE);
+        emergencyPanel.addView(emergencyCancelButton, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
+        emergencyCancelButton.setOnClickListener(view -> {
+            resetEmergencyFlowState();
+            renderCurrentTab();
+        });
+        parent.addView(emergencyPanel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void addSieraActionButton(LinearLayout parent, String label, long count, int color, Runnable action) {
+        TextView button = text(label + "\n" + NumberFormat.getIntegerInstance(Locale.getDefault()).format(count),
+                18, Color.WHITE, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setBackground(rounded(new int[]{color, darken(color, 0.82f)}, 16, darken(color, 0.68f)));
+        button.setMinimumHeight(dp(82));
+        button.setClickable(true);
+        button.setFocusable(true);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(82));
+        params.topMargin = dp(10);
+        parent.addView(button, params);
+        button.setOnClickListener(view -> {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            action.run();
+        });
+    }
+
+    private int darken(int color, float factor) {
+        return Color.rgb(Math.round(Color.red(color) * factor),
+                Math.round(Color.green(color) * factor), Math.round(Color.blue(color) * factor));
+    }
+
+    private void recordSieraVehicle(String type, boolean allowed) {
+        String key = allowed ? KEY_SIERA_ALLOWED : KEY_SIERA_REDIRECTED;
+        long current = preferences.getLong(key, 0L);
+        if (current < Long.MAX_VALUE) preferences.edit().putLong(key, current + 1L).apply();
+        saveSieraRecord(new SieraRecord(System.currentTimeMillis(), type, "", ""));
+        renderCurrentTab();
+    }
+
+    private ArrayList<SieraRecord> readSieraRecords() {
+        ArrayList<SieraRecord> records = new ArrayList<>();
+        String raw = preferences.getString(KEY_SIERA_LOG, "[]");
+        try {
+            JSONArray array = new JSONArray(raw);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject object = array.optJSONObject(i);
+                if (object == null) continue;
+                records.add(new SieraRecord(object.optLong("timestamp", 0L),
+                        object.optString("type", "Événement"),
+                        object.optString("motif", ""),
+                        object.optString("description", "")));
+            }
+        } catch (Exception ignored) { }
+        return records;
+    }
+
+    private void saveSieraRecord(SieraRecord record) {
+        ArrayList<SieraRecord> records = readSieraRecords();
+        records.add(0, record);
+        if (records.size() > 500) records = new ArrayList<>(records.subList(0, 500));
+        JSONArray array = new JSONArray();
+        for (SieraRecord item : records) {
+            JSONObject object = new JSONObject();
+            try {
+                object.put("timestamp", item.timestamp);
+                object.put("type", item.type);
+                object.put("motif", item.motif);
+                object.put("description", item.description);
+            } catch (Exception ignored) { }
+            array.put(object);
+        }
+        preferences.edit().putString(KEY_SIERA_LOG, array.toString()).apply();
+    }
+
+    private String formatSieraTimestamp(long timestamp) {
+        return new SimpleDateFormat("dd.MM.yyyy  HH:mm:ss.SSS", Locale.getDefault()).format(new Date(timestamp));
+    }
+
+    private void addSieraHistoryRow(LinearLayout parent, SieraRecord record) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(13), dp(11), dp(13), dp(11));
+        row.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 15, palette.cardStroke));
+        row.setClickable(true);
+        row.setFocusable(true);
+
+        TextView title = text(record.type, 14, palette.text, Typeface.BOLD);
+        row.addView(title);
+        TextView time = text(formatSieraTimestamp(record.timestamp), 11, palette.muted, Typeface.NORMAL);
+        LinearLayout.LayoutParams timeParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        timeParams.topMargin = dp(3);
+        row.addView(time, timeParams);
+        if (!record.motif.isEmpty()) {
+            TextView motif = text("Motif : " + record.motif, 12, palette.muted, Typeface.NORMAL);
+            LinearLayout.LayoutParams motifParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            motifParams.topMargin = dp(3);
+            row.addView(motif, motifParams);
+        }
+        TextView details = text("Voir les détails  ›", 11, palette.accentStart, Typeface.BOLD);
+        LinearLayout.LayoutParams detailsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        detailsParams.topMargin = dp(6);
+        row.addView(details, detailsParams);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = dp(7);
+        parent.addView(row, rowParams);
+        row.setOnClickListener(view -> showSieraRecordDetails(record));
+    }
+
+    private void showSieraRecordDetails(SieraRecord record) {
+        StringBuilder message = new StringBuilder();
+        message.append("Date et heure : ").append(formatSieraTimestamp(record.timestamp));
+        if (!record.motif.isEmpty()) message.append("\n\nMotif : ").append(record.motif);
+        if (!record.description.isEmpty()) message.append("\n\nDescription : ").append(record.description);
+        if (record.motif.isEmpty() && record.description.isEmpty()) {
+            message.append("\n\nAucun détail supplémentaire.");
+        }
+        android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
+                .setTitle(record.type).setMessage(message.toString())
+                .setPositiveButton("Fermer", (dialog, which) -> dialog.dismiss()).create();
+        styleAlert(alert);
+        alert.show();
+    }
+
+    private void showSieraEventDialog() {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(10), dp(20), dp(4));
+        TextView motifLabel = text("Motif", 13, palette.text, Typeface.BOLD);
+        form.addView(motifLabel);
+        EditText motifInput = new EditText(this);
+        motifInput.setSingleLine(true);
+        motifInput.setHint("Ex. anomalie, accès, incident…");
+        form.addView(motifInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
+        TextView descriptionLabel = text("Description du véhicule / de l'individu", 13, palette.text, Typeface.BOLD);
+        LinearLayout.LayoutParams descLabelParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        descLabelParams.topMargin = dp(10);
+        form.addView(descriptionLabel, descLabelParams);
+        EditText descriptionInput = new EditText(this);
+        descriptionInput.setHint("Description utile à retrouver plus tard");
+        descriptionInput.setGravity(Gravity.TOP | Gravity.START);
+        descriptionInput.setMinLines(3);
+        descriptionInput.setMaxLines(5);
+        descriptionInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        form.addView(descriptionInput, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(112)));
+
+        android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
+                .setTitle("Nouvel événement")
+                .setView(form)
+                .setNegativeButton("Annuler", null)
+                .setPositiveButton("Enregistrer", null)
+                .create();
+        alert.show();
+        if (alert.getWindow() != null) alert.getWindow().setBackgroundDrawable(new ColorDrawable(palette.dialogBackground));
+        Button positive = alert.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+        Button negative = alert.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
+        if (positive != null) {
+            positive.setTextColor(palette.accentStart);
+            positive.setOnClickListener(view -> {
+                String motif = motifInput.getText().toString().trim();
+                String description = descriptionInput.getText().toString().trim();
+                if (motif.isEmpty()) {
+                    motifInput.setError("Indique un motif");
+                    return;
+                }
+                saveSieraRecord(new SieraRecord(System.currentTimeMillis(), "Événement", motif, description));
+                alert.dismiss();
+                renderCurrentTab();
+            });
+        }
+        if (negative != null) negative.setTextColor(palette.muted);
+    }
+
+    private void addEmergencyDelaySetting(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(12), dp(14), dp(12));
+        row.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 17, palette.cardStroke));
+        row.setClickable(true);
+        row.setFocusable(true);
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        TextView title = text("Délai avant confirmation", 14, palette.text, Typeface.BOLD);
+        labels.addView(title);
+        TextView subtitle = text("Compte à rebours avant la seconde confirmation", 11, palette.muted, Typeface.NORMAL);
+        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subtitleParams.topMargin = dp(3);
+        labels.addView(subtitle, subtitleParams);
+        row.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView value = text(emergencyDelaySeconds + " s  ›", 14, palette.accentStart, Typeface.BOLD);
+        row.addView(value);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.topMargin = dp(8);
+        parent.addView(row, params);
+        row.setOnClickListener(view -> showEmergencyDelayDialog());
+    }
+
+    private void showEmergencyDelayDialog() {
+        String[] options = {"3 secondes", "5 secondes", "10 secondes"};
+        int selected = emergencyDelaySeconds == 3 ? 0 : emergencyDelaySeconds == 10 ? 2 : 1;
+        android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
+                .setTitle("Délai de confirmation")
+                .setSingleChoiceItems(options, selected, (dialog, which) -> {
+                    emergencyDelaySeconds = which == 0 ? 3 : which == 1 ? 5 : 10;
+                    preferences.edit().putInt(KEY_EMERGENCY_DELAY, emergencyDelaySeconds).apply();
+                    dialog.dismiss();
+                    renderCurrentTab();
+                }).setNegativeButton("Fermer", null).create();
+        styleAlert(alert);
+        alert.show();
+    }
+
+    private String getEmergencyButtonLabel() {
+        if (emergencyWaiting) return "Préparation de l'appel…";
+        if (emergencyReady) return "Confirmer l'appel au 117";
+        return "Appel d'urgence";
+    }
+
+    private void onEmergencyButtonPressed() {
+        if (emergencyReady) {
+            resetEmergencyFlowState();
+            try {
+                Intent dial = new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "117", null));
+                startActivity(dial);
+            } catch (Exception ignored) {
+                Toast.makeText(this, "Impossible d'ouvrir le téléphone.", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (emergencyWaiting) {
+            Toast.makeText(this, "Patiente jusqu'à la fin du compte à rebours, puis confirme.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        emergencyWaiting = true;
+        emergencyReady = false;
+        if (emergencyButton != null) emergencyButton.setText("Patientez… " + emergencyDelaySeconds + " s");
+        if (emergencyCancelButton != null) emergencyCancelButton.setVisibility(View.VISIBLE);
+        final long duration = emergencyDelaySeconds * 1000L;
+        emergencyTimer = new CountDownTimer(duration, 250L) {
+            @Override public void onTick(long millisUntilFinished) {
+                if (emergencyButton != null) {
+                    emergencyButton.setText("Patientez… " + ((millisUntilFinished + 999L) / 1000L) + " s");
+                }
+            }
+            @Override public void onFinish() {
+                emergencyWaiting = false;
+                emergencyReady = true;
+                if (emergencyButton != null) emergencyButton.setText(getEmergencyButtonLabel());
+                if (emergencyCancelButton != null) emergencyCancelButton.setVisibility(View.VISIBLE);
+                Toast.makeText(MainActivity.this, "Appuyez une seconde fois pour ouvrir le 117.", Toast.LENGTH_LONG).show();
+            }
+        }.start();
+        if (emergencyCancelButton != null) emergencyCancelButton.setVisibility(View.VISIBLE);
+    }
+
+    private void resetEmergencyFlowState() {
+        if (emergencyTimer != null) {
+            emergencyTimer.cancel();
+            emergencyTimer = null;
+        }
+        emergencyWaiting = false;
+        emergencyReady = false;
+        if (emergencyButton != null) emergencyButton.setText(getEmergencyButtonLabel());
+        if (emergencyCancelButton != null) emergencyCancelButton.setVisibility(View.GONE);
+    }
+
     /** Large, separated +/- touch targets for use with gloves. */
     private void addCounterRow(LinearLayout parent, CounterItem item) {
         LinearLayout card = new LinearLayout(this);
@@ -802,7 +1203,7 @@ public class MainActivity extends Activity {
         appearanceLabelsParams.leftMargin = dp(12);
         appearanceCard.addView(appearanceLabels, appearanceLabelsParams);
 
-        TextView appearanceTitle = text("Personnalisation", 16, palette.text, Typeface.BOLD);
+        TextView appearanceTitle = text("Galerie", 16, palette.text, Typeface.BOLD);
         TextView appearanceSubtitle = text(getCurrentThemeLabel() + " · " + getCurrentAccentLabel(),
                 12, palette.muted, Typeface.NORMAL);
         appearanceLabels.addView(appearanceTitle);
@@ -833,6 +1234,9 @@ public class MainActivity extends Activity {
             addTabOrderRow(content, tabOrder.get(i), i);
         }
 
+        addSectionLabel(content, "SÉCURITÉ");
+        addEmergencyDelaySetting(content);
+
         addSectionLabel(content, "À PROPOS DE TALLY");
         addAboutCard(content);
 
@@ -855,36 +1259,38 @@ public class MainActivity extends Activity {
         portraitFrame.setBackground(woodFrame);
         portraitFrame.setPadding(dp(7), dp(7), dp(7), dp(7));
 
+        FrameLayout portraitStage = new FrameLayout(this);
+        portraitStage.setClipChildren(false);
+        portraitStage.setClipToPadding(false);
         ImageView dogImage = new ImageView(this);
-        dogImage.setImageResource(R.drawable.dog_malinois_pixel);
+        BitmapDrawable dogSprite = new BitmapDrawable(getResources(),
+                BitmapFactory.decodeResource(getResources(), R.drawable.dog_malinois_pixel));
+        dogSprite.setFilterBitmap(false);
+        dogImage.setImageDrawable(dogSprite);
         dogImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        dogImage.setContentDescription("Portrait pixel art du chien mascotte de Tally");
+        dogImage.setContentDescription("Mascotte malinois pixel art");
         dogImage.setClickable(true);
         dogImage.setFocusable(true);
-        dogImage.setContentDescription("Touchez la truffe dix fois pour débloquer le skin secret Pattounes");
+        portraitStage.addView(dogImage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(206), Gravity.CENTER));
+        FrameLayout heartLayer = new FrameLayout(this);
+        heartLayer.setClipChildren(false);
+        heartLayer.setClipToPadding(false);
+        heartLayer.setClickable(false);
+        portraitStage.addView(heartLayer, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         dogImage.setOnTouchListener((view, event) -> {
             if (event.getAction() == MotionEvent.ACTION_UP && isNoseTouched(dogImage, event.getX(), event.getY())) {
-                onDogNoseTapped(dogImage);
+                onDogNoseTapped(dogImage, heartLayer);
             }
-            // Only the nose is interactive; taps elsewhere on the portrait do nothing.
             return true;
         });
-        portraitFrame.addView(dogImage, new FrameLayout.LayoutParams(
+        portraitFrame.addView(portraitStage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(206), Gravity.CENTER));
 
         LinearLayout.LayoutParams frameParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
         card.addView(portraitFrame, frameParams);
-
-        // Plain app text below the portrait: the image itself contains no lettering.
-        TextView boop = text("Boop", 16, palette.text, Typeface.NORMAL);
-        boop.setGravity(Gravity.CENTER);
-        boop.setLetterSpacing(0.02f);
-        LinearLayout.LayoutParams boopParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        boopParams.topMargin = dp(8);
-        boopParams.bottomMargin = dp(2);
-        card.addView(boop, boopParams);
 
         TextView appName = text("Tally", 22, palette.text, Typeface.BOLD);
         appName.setGravity(Gravity.CENTER);
@@ -933,14 +1339,6 @@ public class MainActivity extends Activity {
         licenseParams.topMargin = dp(9);
         card.addView(license, licenseParams);
 
-        dogUnlockHint = text(pattouneUnlocked
-                        ? "🐾 Skin Pattounes débloqué ! Retrouve-le tout en bas des thèmes dans Réglages → Personnalisation."
-                        : "10 touches sur la truffe pour débloquer le skin secret…",
-                12, palette.accentStart, Typeface.BOLD);
-        dogUnlockHint.setGravity(Gravity.CENTER);
-        dogUnlockHint.setPadding(dp(6), dp(10), dp(6), dp(3));
-        card.addView(dogUnlockHint);
-
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardParams.topMargin = dp(8);
@@ -975,7 +1373,7 @@ public class MainActivity extends Activity {
                 && imageY >= 0.68f && imageY <= 0.91f;
     }
 
-    private void onDogNoseTapped(ImageView dogImage) {
+    private void onDogNoseTapped(ImageView dogImage, FrameLayout heartLayer) {
         dogImage.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
         dogImage.animate().cancel();
         dogImage.setScaleX(1f);
@@ -986,14 +1384,81 @@ public class MainActivity extends Activity {
                         .setDuration(180).start()).start();
         int taps = preferences.getInt(KEY_DOG_TAPS, 0) + 1;
         preferences.edit().putInt(KEY_DOG_TAPS, taps).apply();
+        spawnPixelHearts(heartLayer, taps);
         if (!pattouneUnlocked && taps >= 10) {
             pattouneUnlocked = true;
             preferences.edit().putBoolean(KEY_PATTOUNE_UNLOCKED, true).apply();
-            if (dogUnlockHint != null) {
-                dogUnlockHint.setText("🐾 Skin Pattounes débloqué ! Retrouve-le tout en bas des thèmes dans Réglages → Personnalisation.");
-            }
-            Toast.makeText(this, "Skin secret débloqué : Pattounes 🐾", Toast.LENGTH_LONG).show();
+            Toast.makeText(this,
+                    "Vous avez flairé quelque chose de nouveau dans la galerie !",
+                    Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void spawnPixelHearts(FrameLayout layer, int taps) {
+        if (layer == null) return;
+        layer.post(() -> {
+            int width = layer.getWidth();
+            int height = layer.getHeight();
+            if (width <= 0 || height <= 0) return;
+            int heartCount = Math.min(9, 1 + (taps / 2));
+            Bitmap heartBitmap = createPixelHeartBitmap();
+            for (int i = 0; i < heartCount; i++) {
+                final int heartIndex = i;
+                ImageView heart = new ImageView(this);
+                BitmapDrawable heartSprite = new BitmapDrawable(getResources(), heartBitmap);
+                heartSprite.setFilterBitmap(false);
+                heart.setImageDrawable(heartSprite);
+                heart.setScaleType(ImageView.ScaleType.FIT_XY);
+                heart.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+                int size = dp(16 + ((taps + i) % 3) * 4);
+                FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(size, size);
+                layer.addView(heart, params);
+                int seed = taps * 41 + i * 67 + (taps * i * 13);
+                float availableX = Math.max(1, width - size - dp(8));
+                float availableY = Math.max(1, height - size - dp(8));
+                float x = dp(4) + (Math.abs(seed * 31) % (int) availableX);
+                float y = dp(4) + (Math.abs(seed * 17) % (int) availableY);
+                heart.setX(x);
+                heart.setY(y);
+                heart.setAlpha(0f);
+                heart.setScaleX(0.5f);
+                heart.setScaleY(0.5f);
+                float drift = ((i % 2 == 0) ? 1f : -1f) * dp(12 + (i % 3) * 8);
+                heart.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(110)
+                        .withEndAction(() -> heart.animate().translationY(-dp(45 + (taps % 4) * 8))
+                                .translationX(drift).alpha(0f).setDuration(850 + (heartIndex % 3) * 100L)
+                                .withEndAction(() -> layer.removeView(heart)).start()).start();
+            }
+        });
+    }
+
+    private Bitmap createPixelHeartBitmap() {
+        String[] pixels = {
+                ".XX..XX.",
+                "XPPXXPPX",
+                "XPPPPPPX",
+                ".XPPPPX.",
+                "..XPPX..",
+                "...XX...",
+                "....X...",
+                "........"
+        };
+        int light = Color.rgb(255, 173, 204);
+        int pink = Color.rgb(232, 71, 137);
+        int dark = Color.rgb(151, 39, 98);
+        int[] colors = new int[8 * 8];
+        for (int y = 0; y < 8; y++) {
+            for (int x = 0; x < 8; x++) {
+                char c = pixels[y].charAt(x);
+                colors[y * 8 + x] = c == 'X' ? dark : c == 'P' ? pink : Color.TRANSPARENT;
+            }
+        }
+        // Add two pale pixels as a classic 16-bit glint.
+        colors[1 * 8 + 1] = light;
+        colors[2 * 8 + 1] = light;
+        Bitmap bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888);
+        bitmap.setPixels(colors, 0, 8, 0, 0, 8, 8);
+        return bitmap;
     }
 
     private boolean isPattounesSkin() {
@@ -1005,7 +1470,7 @@ public class MainActivity extends Activity {
     }
 
     private String getCurrentAccentLabel() {
-        return "system".equals(selectedAccentId) ? "Accents dynamiques" : "Accents violets";
+        return "system".equals(selectedAccentId) ? "Dynamique" : "Violet";
     }
 
     private void addTabOrderRow(LinearLayout parent, String tabId, int position) {
@@ -1016,9 +1481,11 @@ public class MainActivity extends Activity {
         row.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 17, palette.cardStroke));
 
         String tabLabel = "settings".equals(tabId) ? "Réglages"
-                : "people".equals(tabId) ? "Personnes" : "Compteur";
+                : "people".equals(tabId) ? "Personnes"
+                : "siera".equals(tabId) ? "SIERA" : "Compteur";
         String tabIcon = "settings".equals(tabId) ? "⚙"
-                : "people".equals(tabId) ? "♙" : "＋";
+                : "people".equals(tabId) ? "♙"
+                : "siera".equals(tabId) ? "▣" : "＋";
         TextView icon = text(tabIcon, 22, palette.accentStart, Typeface.BOLD);
         icon.setGravity(Gravity.CENTER);
         row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(48)));
@@ -1076,7 +1543,7 @@ public class MainActivity extends Activity {
         content.setPadding(dp(20), dp(20), dp(20), dp(16));
         content.setBackground(rounded(new int[]{palette.dialogBackground, palette.cardTop}, 24, palette.cardStroke));
 
-        TextView title = text("Personnaliser l'apparence", 20, palette.text, Typeface.BOLD);
+        TextView title = text("Galerie", 20, palette.text, Typeface.BOLD);
         content.addView(title);
         TextView subtitle = text("Choisis un thème et une couleur d'accent", 13, palette.muted, Typeface.NORMAL);
         LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
@@ -1165,12 +1632,14 @@ public class MainActivity extends Activity {
         row.addView(labels, labelsParams);
 
         TextView name = text(option.name, 14, palette.text, Typeface.BOLD);
-        TextView description = text(option.description, 11, palette.muted, Typeface.NORMAL);
         labels.addView(name);
-        LinearLayout.LayoutParams descriptionParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        descriptionParams.topMargin = dp(2);
-        labels.addView(description, descriptionParams);
+        if (option.description != null && !option.description.isEmpty()) {
+            TextView description = text(option.description, 11, palette.muted, Typeface.NORMAL);
+            LinearLayout.LayoutParams descriptionParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            descriptionParams.topMargin = dp(2);
+            labels.addView(description, descriptionParams);
+        }
 
         TextView check = text(selected ? "✓" : "", 19, palette.accentStart, Typeface.BOLD);
         check.setGravity(Gravity.CENTER);
@@ -1235,7 +1704,7 @@ public class MainActivity extends Activity {
         TextView name = text(isDynamic ? "Dynamique" : "Violet",
                 14, palette.text, Typeface.BOLD);
         TextView description = text(isDynamic
-                        ? "Couleur de base choisie sur cet appareil"
+                        ? "Suit les couleurs du téléphone"
                         : "Le violet signature de Tally",
                 11, palette.muted, Typeface.NORMAL);
         labels.addView(name);
@@ -1298,7 +1767,7 @@ public class MainActivity extends Activity {
         if (getTotal() == 0L) return;
         android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
                 .setTitle("Réinitialiser le comptage ?")
-                .setMessage("Les compteurs Adultes, Enfants, Vélos et Chiens seront remis à zéro.")
+                .setMessage("Les compteurs Adultes, Enfants et Chiens seront remis à zéro.")
                 .setNegativeButton("Annuler", (dialog, which) -> dialog.dismiss())
                 .setPositiveButton("Réinitialiser", (dialog, which) -> {
                     for (CounterItem item : counters) {
