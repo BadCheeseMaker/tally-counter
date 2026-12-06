@@ -1,4 +1,4 @@
-# Countarok 1.8.4
+# Countarok 1.8.5
 
 Countarok est un compteur Android hors ligne, pensé pour une utilisation rapide sur le terrain.
 
@@ -15,13 +15,13 @@ Les onglets restent réorganisables depuis Réglages. Les données sont stockée
 
 Chaque ajout de véhicule enregistre la date et l’heure. Le bouton **Événement** permet d’enregistrer un motif et une description du véhicule ou de l’individu. Chaque ligne d’historique est consultable.
 
-Le bouton en forme de flèche circulaire, à droite du titre **HISTORIQUE**, réinitialise les compteurs de véhicules et efface tout l’historique SIERA après confirmation. La confirmation rappelle que les événements détaillés seront également supprimés.
+Le bouton en forme de flèche circulaire, à droite du titre **HISTORIQUE**, réinitialise les compteurs de véhicules et efface tout l’historique SIERA après confirmation. La flèche suit le même sens que les autres commandes de réinitialisation. La confirmation rappelle que les événements détaillés seront également supprimés.
 
 Le bouton **Appel d’urgence** conserve une double action de sécurité : premier appui, compte à rebours de 3, 5 ou 10 secondes ; second appui, ouverture du composeur Android avec le 117 prérempli. L’appel n’est pas déclenché automatiquement.
 
 ## Apparence
 
-- Auto, Nuit, AMOLED noir pur, Clair, Océan, Forêt et le skin secret **Pattounes**.
+- Auto, Nuit, AMOLED noir pur, Clair blanc, Océan, Forêt et le skin secret **Pattounes**. Le thème Clair utilise un fond blanc et du texte sombre, tandis que les thèmes sombres utilisent du texte clair.
 - Accents Violet ou Dynamique.
 - Le skin Pattounes se débloque en touchant dix fois la truffe du malinois sur la page d’informations de l’application.
 - Le portrait pixel art de la mascotte est inclus dans les ressources de l’application ; la photo originale n’est pas incluse.
@@ -35,6 +35,8 @@ https://github.com/BadCheeseMaker/tally-counter
 Le projet est distribué sous licence MIT. Le pictogramme de chien adapté de Material Design Icons est signalé dans `THIRD-PARTY-NOTICES.md`.
 
 ## Compilation APK
+
+Les champs de l’événement SIERA et les dialogues de réglage adaptent désormais explicitement la couleur du texte au thème actif ; les exemples de saisie ont été retirés.
 
 Le projet Android se trouve dans `tally-counter/`. GitHub Actions lance la compilation après un push sur `main` ou `master`, ou manuellement depuis **Actions → Countarok - Build APK → Run workflow**.
 
