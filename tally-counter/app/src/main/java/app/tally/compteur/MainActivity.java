@@ -22,25 +22,57 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Locale;
 
 /**
- * A tiny, offline tally counter. The value and selected theme are saved locally.
+ * A small, offline counting tool for everyday field use.
+ * Each category is stored locally on the device.
  */
 public class MainActivity extends Activity {
     private static final String PREFS_NAME = "tally_preferences";
-    private static final String KEY_COUNT = "count";
+    private static final String KEY_OLD_COUNT = "count";
     private static final String KEY_THEME = "theme";
     private static final String KEY_ACCENT = "accent";
+    private static final String KEY_COUNT_PREFIX = "count_";
+    private static final String KEY_TAB_ORDER = "tab_order";
 
     private SharedPreferences preferences;
-    private long count;
     private String selectedThemeId = "night";
     private String selectedAccentId = "violet";
     private ThemePalette palette;
 
-    private TextView countView;
-    private TextView decrementButton;
+    private TextView totalView;
+    private TextView resetButton;
+    private LinearLayout screenContainer;
+    private LinearLayout bottomNavigation;
+    private String currentTab = "count";
+    private ArrayList<String> tabOrder = new ArrayList<>(Arrays.asList("count", "settings"));
+
+    private final CounterItem[] counters = new CounterItem[]{
+            new CounterItem("adults", "Adultes", "A"),
+            new CounterItem("children", "Enfants", "E"),
+            new CounterItem("bicycles", "Vélos", "V"),
+            new CounterItem("dogs", "Chiens", "C"),
+            new CounterItem("accessibility", "Personnes en situation de handicap", "P")
+    };
+
+    private static final class CounterItem {
+        final String id;
+        final String label;
+        final String marker;
+        long value;
+        TextView valueView;
+        TextView minusButton;
+        TextView plusButton;
+
+        CounterItem(String id, String label, String marker) {
+            this.id = id;
+            this.label = label;
+            this.marker = marker;
+        }
+    }
 
     private static final class ThemePalette {
         final String id;
@@ -110,8 +142,6 @@ public class MainActivity extends Activity {
     }
 
     private ThemePalette getPalette(String id) {
-        // "system" follows Android's current light/dark appearance. The Activity is
-        // recreated by Android when uiMode changes, so this resolves again automatically.
         if ("system".equals(id)) {
             ThemePalette base = getPalette(isSystemInDarkMode() ? "night" : "light");
             return new ThemePalette(base.id, "Système (auto)",
@@ -133,10 +163,12 @@ public class MainActivity extends Activity {
                         Color.BLACK, Color.rgb(42, 42, 42), Color.rgb(126, 126, 134),
                         Color.rgb(143, 115, 255), Color.rgb(57, 130, 255), Color.BLACK, Color.BLACK);
             case "light":
+                // Explicit light surfaces and dark text. Force Dark is disabled in AppTheme
+                // so Android does not automatically recolor these surfaces on dark devices.
                 return new ThemePalette("light", "Clair", "Blanc lumineux et épuré",
-                        Color.rgb(245, 247, 252), Color.rgb(232, 237, 247), Color.WHITE, Color.rgb(249, 250, 255), Color.rgb(218, 224, 237),
-                        Color.rgb(28, 34, 50), Color.rgb(100, 110, 130), Color.rgb(229, 234, 245), Color.rgb(91, 102, 126),
-                        Color.rgb(232, 236, 247), Color.rgb(232, 236, 247), Color.rgb(210, 218, 233),
+                        Color.rgb(247, 248, 252), Color.rgb(235, 239, 247), Color.WHITE, Color.rgb(252, 253, 255), Color.rgb(218, 224, 237),
+                        Color.rgb(28, 34, 50), Color.rgb(100, 110, 130), Color.rgb(229, 234, 245), Color.rgb(75, 86, 110),
+                        Color.rgb(233, 237, 247), Color.rgb(239, 242, 249), Color.rgb(207, 215, 231),
                         Color.rgb(239, 242, 249), Color.rgb(213, 220, 235), Color.rgb(120, 130, 150),
                         Color.rgb(119, 99, 245), Color.rgb(57, 126, 239), Color.rgb(242, 244, 250), Color.WHITE);
             case "ocean":
@@ -164,19 +196,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    /**
-     * Applies the independently selected accent color without changing the active theme.
-     * Android 12+ exposes the current wallpaper-derived Material You palette as public
-     * system color resources. On older Android versions, the system option gracefully
-     * falls back to Tally's violet accent.
-     */
     private ThemePalette resolvePalette(String themeId) {
         ThemePalette base = getPalette(themeId);
         if ("system".equals(selectedAccentId)) {
             int[] dynamic = getSystemAccentColors();
             if (dynamic != null) return base.withAccents(dynamic[0], dynamic[1]);
         }
-        // The default violet is deliberately consistent across all appearance themes.
         return base.withAccents(Color.rgb(129, 119, 255), Color.rgb(93, 79, 231));
     }
 
@@ -190,7 +215,6 @@ public class MainActivity extends Activity {
             int end = getResources().getColor(endId, getTheme());
             return new int[]{start, end};
         } catch (RuntimeException ignored) {
-            // Keep the app usable if a vendor build does not expose these resources.
             return null;
         }
     }
@@ -203,24 +227,36 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        count = Math.max(0L, preferences.getLong(KEY_COUNT, 0L));
         selectedThemeId = preferences.getString(KEY_THEME, "night");
         selectedAccentId = preferences.getString(KEY_ACCENT, "violet");
+        loadTabOrder();
+        loadCounters();
         palette = resolvePalette(selectedThemeId);
         applySystemBars();
         buildInterface();
-        refreshCount();
+        refreshCounts();
+    }
+
+    private void loadCounters() {
+        boolean hasSavedCategories = false;
+        for (CounterItem item : counters) {
+            String key = KEY_COUNT_PREFIX + item.id;
+            if (preferences.contains(key)) hasSavedCategories = true;
+            item.value = Math.max(0L, preferences.getLong(key, 0L));
+        }
+
+        // Keep the previous single counter when upgrading: transfer it to Adultes.
+        if (!hasSavedCategories && preferences.contains(KEY_OLD_COUNT)) {
+            counters[0].value = Math.max(0L, preferences.getLong(KEY_OLD_COUNT, 0L));
+            saveCounter(counters[0]);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         if (preferences == null) return;
-        // Re-read Android's wallpaper-derived palette when returning from Settings.
-        // This lets the dynamic accent follow a newly selected wallpaper without
-        // requiring the user to restart Tally manually.
         ThemePalette latest = resolvePalette(selectedThemeId);
         if (palette == null
                 || !palette.id.equals(latest.id)
@@ -229,204 +265,453 @@ public class MainActivity extends Activity {
             palette = latest;
             applySystemBars();
             buildInterface();
-            refreshCount();
+            refreshCounts();
         }
     }
 
     private void applySystemBars() {
-        getWindow().setStatusBarColor(palette.backgroundTop);
-        getWindow().setNavigationBarColor(palette.backgroundBottom);
-        int systemUiFlags = 0;
+        Window window = getWindow();
+        window.setStatusBarColor(palette.backgroundTop);
+        window.setNavigationBarColor(palette.backgroundBottom);
+
+        int flags = 0;
         if ("light".equals(palette.id)) {
-            systemUiFlags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                systemUiFlags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             }
         }
-        getWindow().getDecorView().setSystemUiVisibility(systemUiFlags);
+        window.getDecorView().setSystemUiVisibility(flags);
+        // Keep Android's normal system-bar insets. This avoids content being placed
+        // underneath the status/navigation bars on recent Android versions.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            getWindow().setDecorFitsSystemWindows(false);
+            window.setDecorFitsSystemWindows(true);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            getWindow().setNavigationBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+            window.setStatusBarContrastEnforced(false);
         }
     }
 
+    private void loadTabOrder() {
+        String saved = preferences.getString(KEY_TAB_ORDER, "count,settings");
+        ArrayList<String> restored = new ArrayList<>();
+        if (saved != null) {
+            for (String id : saved.split(",")) {
+                String value = id.trim();
+                if (("count".equals(value) || "settings".equals(value)) && !restored.contains(value)) {
+                    restored.add(value);
+                }
+            }
+        }
+        if (!restored.contains("count")) restored.add("count");
+        if (!restored.contains("settings")) restored.add("settings");
+        tabOrder = restored;
+    }
+
+    private void saveTabOrder() {
+        StringBuilder value = new StringBuilder();
+        for (String id : tabOrder) {
+            if (value.length() > 0) value.append(',');
+            value.append(id);
+        }
+        preferences.edit().putString(KEY_TAB_ORDER, value.toString()).apply();
+    }
+
     private void buildInterface() {
-        ScrollView scrollView = new ScrollView(this);
-        scrollView.setFillViewport(true);
-        scrollView.setBackground(gradient(
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(gradient(
                 new int[]{palette.backgroundTop, palette.backgroundBottom},
                 GradientDrawable.Orientation.TOP_BOTTOM, 0, 0));
-        scrollView.setClipToPadding(false);
-        scrollView.setOnApplyWindowInsetsListener((view, insets) -> {
-            int topInset = insets.getSystemWindowInsetTop();
-            int bottomInset = insets.getSystemWindowInsetBottom();
-            view.setPadding(0, topInset, 0, bottomInset);
-            return insets;
-        });
 
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setGravity(Gravity.CENTER_HORIZONTAL);
-        page.setPadding(dp(24), dp(22), dp(24), dp(22));
-        scrollView.addView(page, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        // Brand and theme controls.
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setPadding(dp(20), dp(12), dp(20), dp(10));
 
         TextView brandMark = text("+", 25, Color.WHITE, Typeface.BOLD);
         brandMark.setGravity(Gravity.CENTER);
         brandMark.setBackground(rounded(new int[]{palette.accentStart, palette.accentEnd}, 16, 0));
-        header.addView(brandMark, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        header.addView(brandMark, new LinearLayout.LayoutParams(dp(46), dp(46)));
 
-        LinearLayout brandText = new LinearLayout(this);
-        brandText.setOrientation(LinearLayout.VERTICAL);
-        brandText.setPadding(dp(13), 0, 0, 0);
-        TextView brandTitle = text("TALLY", 17, palette.text, Typeface.BOLD);
+        TextView brandTitle = text("TALLY", 18, palette.text, Typeface.BOLD);
         brandTitle.setLetterSpacing(0.16f);
-        TextView brandSubtitle = text("Ton compteur personnel", 12, palette.muted, Typeface.NORMAL);
-        LinearLayout.LayoutParams brandTextParams = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        header.addView(brandText, brandTextParams);
-        brandText.addView(brandTitle);
-        brandText.addView(brandSubtitle);
-
-        TextView themeButton = text("◐  APPARENCE", 10, palette.text, Typeface.BOLD);
-        themeButton.setGravity(Gravity.CENTER);
-        themeButton.setLetterSpacing(0.04f);
-        themeButton.setPadding(dp(10), dp(11), dp(10), dp(11));
-        themeButton.setBackground(rounded(new int[]{palette.chipBackground}, 16, palette.cardStroke));
-        themeButton.setClickable(true);
-        themeButton.setFocusable(true);
-        themeButton.setContentDescription("Personnaliser le thème et les accents");
-        themeButton.setOnClickListener(view -> showThemeDialog());
-        LinearLayout.LayoutParams themeParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42));
-        themeParams.leftMargin = dp(8);
-        header.addView(themeButton, themeParams);
-
-        page.addView(header, new LinearLayout.LayoutParams(
+        titleParams.leftMargin = dp(13);
+        header.addView(brandTitle, titleParams);
+        root.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        addSpace(page, 34);
+        screenContainer = new LinearLayout(this);
+        screenContainer.setOrientation(LinearLayout.VERTICAL);
+        root.addView(screenContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Main counter card.
-        LinearLayout counterCard = new LinearLayout(this);
-        counterCard.setOrientation(LinearLayout.VERTICAL);
-        counterCard.setGravity(Gravity.CENTER);
-        counterCard.setPadding(dp(18), dp(28), dp(18), dp(28));
-        counterCard.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 28, palette.cardStroke));
-        counterCard.setElevation(dp(4));
+        bottomNavigation = new LinearLayout(this);
+        bottomNavigation.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNavigation.setGravity(Gravity.CENTER);
+        bottomNavigation.setPadding(dp(12), dp(7), dp(12), dp(7));
+        bottomNavigation.setBackgroundColor(palette.backgroundBottom);
+        root.addView(bottomNavigation, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(76)));
 
-        TextView eyebrow = text("TOTAL DES APPUIS", 11, palette.muted, Typeface.BOLD);
-        eyebrow.setLetterSpacing(0.14f);
-        counterCard.addView(eyebrow);
+        setContentView(root);
+        renderCurrentTab();
+    }
 
-        countView = text("0", 84, palette.text, Typeface.BOLD);
-        countView.setGravity(Gravity.CENTER);
-        countView.setSingleLine(true);
-        countView.setIncludeFontPadding(false);
-        countView.setFontFeatureSettings("tnum");
-        LinearLayout.LayoutParams numberParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        numberParams.topMargin = dp(14);
-        numberParams.bottomMargin = dp(6);
-        counterCard.addView(countView, numberParams);
+    private void renderCurrentTab() {
+        if (screenContainer == null) return;
+        screenContainer.removeAllViews();
+        totalView = null;
+        resetButton = null;
+        for (CounterItem item : counters) {
+            item.valueView = null;
+            item.minusButton = null;
+            item.plusButton = null;
+        }
 
-        TextView countCaption = text("appuis comptabilisés", 14, palette.muted, Typeface.NORMAL);
-        counterCard.addView(countCaption);
+        if ("settings".equals(currentTab)) {
+            buildSettingsScreen(screenContainer);
+        } else {
+            buildCounterScreen(screenContainer);
+        }
+        buildBottomNavigation();
+        refreshCounts();
+    }
 
-        addSpace(page, 34);
-        page.addView(counterCard, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(230)));
+    private void buildBottomNavigation() {
+        if (bottomNavigation == null) return;
+        bottomNavigation.removeAllViews();
+        for (String tabId : tabOrder) {
+            boolean selected = tabId.equals(currentTab);
+            LinearLayout tab = new LinearLayout(this);
+            tab.setOrientation(LinearLayout.VERTICAL);
+            tab.setGravity(Gravity.CENTER);
+            tab.setPadding(dp(6), dp(4), dp(6), dp(4));
+            tab.setBackground(rounded(
+                    new int[]{selected ? palette.optionBackground : palette.backgroundBottom},
+                    16, selected ? palette.cardStroke : 0));
+            tab.setClickable(true);
+            tab.setFocusable(true);
+            tab.setContentDescription("Ouvrir l'onglet " + ("settings".equals(tabId) ? "Réglages" : "Comptage"));
 
-        addSpace(page, 32);
+            TextView icon = text("settings".equals(tabId) ? "⚙" : "＋",
+                    22, selected ? palette.accentStart : palette.muted, Typeface.BOLD);
+            icon.setGravity(Gravity.CENTER);
+            tab.addView(icon, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(27)));
 
-        // Main + button.
-        TextView addButton = text("+", 70, Color.WHITE, Typeface.NORMAL);
-        addButton.setGravity(Gravity.CENTER);
-        addButton.setContentDescription("Ajouter un appui");
-        GradientDrawable plusBackground = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{palette.accentStart, palette.accentEnd});
-        plusBackground.setShape(GradientDrawable.OVAL);
-        plusBackground.setStroke(dp(1), Color.argb(70, 255, 255, 255));
-        addButton.setBackground(plusBackground);
-        addButton.setElevation(dp(12));
-        addButton.setClickable(true);
-        addButton.setFocusable(true);
-        addButton.setForeground(new RippleDrawable(
-                ColorStateList.valueOf(Color.argb(55, 255, 255, 255)), null,
-                ovalMask()));
-        addButton.setOnClickListener(view -> {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            increment();
-            view.animate().cancel();
-            view.setScaleX(0.96f);
-            view.setScaleY(0.96f);
-            view.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
-        });
-        LinearLayout.LayoutParams addParams = new LinearLayout.LayoutParams(dp(154), dp(154));
-        addParams.gravity = Gravity.CENTER_HORIZONTAL;
-        page.addView(addButton, addParams);
+            TextView label = text("settings".equals(tabId) ? "Réglages" : "Comptage",
+                    11, selected ? palette.text : palette.muted,
+                    selected ? Typeface.BOLD : Typeface.NORMAL);
+            label.setGravity(Gravity.CENTER);
+            tab.addView(label, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(20)));
 
-        TextView addHint = text("APPUYER POUR COMPTER", 10, palette.muted, Typeface.BOLD);
-        addHint.setLetterSpacing(0.13f);
-        addHint.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hintParams.topMargin = dp(16);
-        page.addView(addHint, hintParams);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            params.leftMargin = dp(4);
+            params.rightMargin = dp(4);
+            bottomNavigation.addView(tab, params);
+            tab.setOnClickListener(view -> {
+                if (!currentTab.equals(tabId)) {
+                    currentTab = tabId;
+                    renderCurrentTab();
+                }
+            });
+        }
+    }
 
-        addSpace(page, 26);
+    private ScrollView createPageScrollView() {
+        ScrollView scrollView = new ScrollView(this);
+        scrollView.setFillViewport(true);
+        scrollView.setClipToPadding(false);
+        scrollView.setVerticalScrollBarEnabled(false);
+        return scrollView;
+    }
 
-        // Decrement and reset controls.
-        LinearLayout controls = new LinearLayout(this);
-        controls.setGravity(Gravity.CENTER);
-        controls.setOrientation(LinearLayout.HORIZONTAL);
+    private LinearLayout createPageContent() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(8), dp(18), dp(20));
+        return content;
+    }
 
-        decrementButton = text("−   RETIRER 1", 13, palette.text, Typeface.BOLD);
-        decrementButton.setGravity(Gravity.CENTER);
-        decrementButton.setLetterSpacing(0.03f);
-        decrementButton.setPadding(dp(18), 0, dp(18), 0);
-        decrementButton.setBackground(rounded(new int[]{palette.controlBackground}, 18, palette.controlStroke));
-        decrementButton.setMinHeight(dp(54));
-        decrementButton.setClickable(true);
-        decrementButton.setFocusable(true);
-        decrementButton.setOnClickListener(view -> {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            decrement();
-        });
-        controls.addView(decrementButton, new LinearLayout.LayoutParams(0, dp(54), 1f));
+    private void buildCounterScreen(LinearLayout parent) {
+        ScrollView scrollView = createPageScrollView();
+        LinearLayout content = createPageContent();
 
-        TextView resetButton = text("↺", 23, palette.muted, Typeface.NORMAL);
+        LinearLayout totalCard = new LinearLayout(this);
+        totalCard.setOrientation(LinearLayout.VERTICAL);
+        totalCard.setGravity(Gravity.CENTER);
+        totalCard.setPadding(dp(18), dp(13), dp(18), dp(14));
+        totalCard.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 22, palette.cardStroke));
+        totalCard.setElevation(dp(1));
+
+        LinearLayout totalHeader = new LinearLayout(this);
+        totalHeader.setGravity(Gravity.CENTER_VERTICAL);
+        totalHeader.setOrientation(LinearLayout.HORIZONTAL);
+        TextView totalLabel = text("Total", 13, palette.muted, Typeface.BOLD);
+        totalHeader.addView(totalLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        resetButton = text("↺", 24, palette.muted, Typeface.NORMAL);
         resetButton.setGravity(Gravity.CENTER);
-        resetButton.setContentDescription("Réinitialiser le compteur");
-        resetButton.setBackground(rounded(new int[]{palette.resetBackground}, 18, palette.resetStroke));
+        resetButton.setContentDescription("Réinitialiser tous les compteurs");
+        resetButton.setBackground(rounded(new int[]{palette.resetBackground}, 14, palette.resetStroke));
         resetButton.setClickable(true);
         resetButton.setFocusable(true);
+        totalHeader.addView(resetButton, new LinearLayout.LayoutParams(dp(50), dp(48)));
         resetButton.setOnClickListener(view -> showResetConfirmation());
-        LinearLayout.LayoutParams resetParams = new LinearLayout.LayoutParams(dp(58), dp(54));
-        resetParams.leftMargin = dp(10);
-        controls.addView(resetButton, resetParams);
-
-        page.addView(controls, new LinearLayout.LayoutParams(
+        totalCard.addView(totalHeader, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        addSpace(page, 22);
-
-        TextView privacyNote = text("Enregistré automatiquement sur cet appareil", 11,
-                palette.privacy, Typeface.NORMAL);
-        privacyNote.setGravity(Gravity.CENTER);
-        page.addView(privacyNote, new LinearLayout.LayoutParams(
+        totalView = text("0", 52, palette.text, Typeface.BOLD);
+        totalView.setGravity(Gravity.CENTER);
+        totalView.setSingleLine(true);
+        totalView.setIncludeFontPadding(false);
+        totalView.setFontFeatureSettings("tnum");
+        LinearLayout.LayoutParams totalNumberParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        totalNumberParams.topMargin = dp(4);
+        totalCard.addView(totalView, totalNumberParams);
+        content.addView(totalCard, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        setContentView(scrollView);
+        addSpace(content, 14);
+        for (CounterItem item : counters) {
+            addCounterRow(content, item);
+        }
+
+        scrollView.addView(content);
+        parent.addView(scrollView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Large, separated +/- touch targets for use with gloves. */
+    private void addCounterRow(LinearLayout parent, CounterItem item) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(13), dp(12), dp(13), dp(13));
+        card.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 20, palette.cardStroke));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView marker = text(item.marker, 15, palette.accentStart, Typeface.BOLD);
+        marker.setGravity(Gravity.CENTER);
+        marker.setBackground(rounded(new int[]{palette.optionBackground}, 13, palette.cardStroke));
+        header.addView(marker, new LinearLayout.LayoutParams(dp(42), dp(42)));
+
+        TextView label = text(item.label, 15, palette.text, Typeface.BOLD);
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        label.setMaxLines(2);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelParams.leftMargin = dp(11);
+        labelParams.rightMargin = dp(8);
+        header.addView(label, labelParams);
+
+        TextView value = text("0", 22, palette.text, Typeface.BOLD);
+        value.setGravity(Gravity.CENTER);
+        value.setSingleLine(true);
+        value.setFontFeatureSettings("tnum");
+        header.addView(value, new LinearLayout.LayoutParams(dp(64), dp(46)));
+        item.valueView = value;
+        card.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams controlsParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(72));
+        controlsParams.topMargin = dp(11);
+
+        TextView minus = text("−", 34, palette.text, Typeface.BOLD);
+        minus.setGravity(Gravity.CENTER);
+        minus.setBackground(rounded(new int[]{palette.controlBackground}, 16, palette.controlStroke));
+        minus.setContentDescription("Retirer un élément : " + item.label);
+        minus.setClickable(true);
+        minus.setFocusable(true);
+        minus.setMinimumHeight(dp(72));
+        LinearLayout.LayoutParams minusParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        minusParams.rightMargin = dp(8);
+        controls.addView(minus, minusParams);
+        item.minusButton = minus;
+
+        TextView plus = text("+", 34, Color.WHITE, Typeface.BOLD);
+        plus.setGravity(Gravity.CENTER);
+        plus.setBackground(rounded(new int[]{palette.accentStart, palette.accentEnd}, 16, 0));
+        plus.setContentDescription("Ajouter un élément : " + item.label);
+        plus.setClickable(true);
+        plus.setFocusable(true);
+        plus.setMinimumHeight(dp(72));
+        plus.setForeground(new RippleDrawable(
+                ColorStateList.valueOf(Color.argb(55, 255, 255, 255)), null,
+                rounded(new int[]{Color.WHITE}, 16, 0)));
+        LinearLayout.LayoutParams plusParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        plusParams.leftMargin = dp(8);
+        controls.addView(plus, plusParams);
+        item.plusButton = plus;
+
+        minus.setOnClickListener(view -> {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            decrement(item);
+        });
+        plus.setOnClickListener(view -> {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            increment(item);
+            view.animate().cancel();
+            view.setScaleX(0.98f);
+            view.setScaleY(0.98f);
+            view.animate().scaleX(1f).scaleY(1f).setDuration(90).start();
+        });
+        card.addView(controls, controlsParams);
+
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardParams.topMargin = dp(10);
+        parent.addView(card, cardParams);
+    }
+
+    private void buildSettingsScreen(LinearLayout parent) {
+        ScrollView scrollView = createPageScrollView();
+        LinearLayout content = createPageContent();
+
+        TextView heading = text("Réglages", 23, palette.text, Typeface.BOLD);
+        LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        headingParams.bottomMargin = dp(14);
+        content.addView(heading, headingParams);
+
+        addSectionLabel(content, "APPARENCE");
+        LinearLayout appearanceCard = new LinearLayout(this);
+        appearanceCard.setOrientation(LinearLayout.HORIZONTAL);
+        appearanceCard.setGravity(Gravity.CENTER_VERTICAL);
+        appearanceCard.setPadding(dp(15), dp(13), dp(15), dp(13));
+        appearanceCard.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 19, palette.cardStroke));
+        appearanceCard.setClickable(true);
+        appearanceCard.setFocusable(true);
+        appearanceCard.setMinimumHeight(dp(82));
+
+        TextView appearanceIcon = text("◐", 27, palette.accentStart, Typeface.BOLD);
+        appearanceIcon.setGravity(Gravity.CENTER);
+        appearanceCard.addView(appearanceIcon, new LinearLayout.LayoutParams(dp(46), dp(46)));
+
+        LinearLayout appearanceLabels = new LinearLayout(this);
+        appearanceLabels.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams appearanceLabelsParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        appearanceLabelsParams.leftMargin = dp(12);
+        appearanceCard.addView(appearanceLabels, appearanceLabelsParams);
+
+        TextView appearanceTitle = text("Personnalisation", 16, palette.text, Typeface.BOLD);
+        TextView appearanceSubtitle = text(getCurrentThemeLabel() + " · " + getCurrentAccentLabel(),
+                12, palette.muted, Typeface.NORMAL);
+        appearanceLabels.addView(appearanceTitle);
+        LinearLayout.LayoutParams appearanceSubtitleParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        appearanceSubtitleParams.topMargin = dp(4);
+        appearanceLabels.addView(appearanceSubtitle, appearanceSubtitleParams);
+
+        TextView chevron = text("›", 30, palette.muted, Typeface.NORMAL);
+        chevron.setGravity(Gravity.CENTER);
+        appearanceCard.addView(chevron, new LinearLayout.LayoutParams(dp(30), dp(44)));
+        appearanceCard.setOnClickListener(view -> showThemeDialog());
+        LinearLayout.LayoutParams appearanceCardParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        appearanceCardParams.topMargin = dp(8);
+        content.addView(appearanceCard, appearanceCardParams);
+
+        addSectionLabel(content, "ORDRE DES ONGLETS");
+        TextView orderHint = text("Modifie l'ordre des onglets en utilisant les flèches.",
+                12, palette.muted, Typeface.NORMAL);
+        LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hintParams.topMargin = dp(3);
+        hintParams.bottomMargin = dp(8);
+        content.addView(orderHint, hintParams);
+
+        for (int i = 0; i < tabOrder.size(); i++) {
+            addTabOrderRow(content, tabOrder.get(i), i);
+        }
+
+        scrollView.addView(content);
+        parent.addView(scrollView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private String getCurrentThemeLabel() {
+        return getPalette(selectedThemeId).name;
+    }
+
+    private String getCurrentAccentLabel() {
+        return "system".equals(selectedAccentId) ? "Accents dynamiques" : "Accents violets";
+    }
+
+    private void addTabOrderRow(LinearLayout parent, String tabId, int position) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(13), dp(8), dp(10), dp(8));
+        row.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 17, palette.cardStroke));
+
+        TextView icon = text("settings".equals(tabId) ? "⚙" : "＋",
+                22, palette.accentStart, Typeface.BOLD);
+        icon.setGravity(Gravity.CENTER);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(48)));
+
+        TextView label = text("settings".equals(tabId) ? "Réglages" : "Comptage",
+                15, palette.text, Typeface.BOLD);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        labelParams.leftMargin = dp(8);
+        row.addView(label, labelParams);
+
+        TextView up = text("↑", 23, position > 0 ? palette.text : palette.muted, Typeface.BOLD);
+        up.setGravity(Gravity.CENTER);
+        up.setBackground(rounded(new int[]{palette.controlBackground}, 13, palette.controlStroke));
+        up.setClickable(position > 0);
+        up.setFocusable(position > 0);
+        up.setEnabled(position > 0);
+        up.setAlpha(position > 0 ? 1f : 0.35f);
+        up.setContentDescription("Déplacer " + label.getText() + " vers le haut");
+        row.addView(up, new LinearLayout.LayoutParams(dp(54), dp(54)));
+
+        TextView down = text("↓", 23, position < tabOrder.size() - 1 ? palette.text : palette.muted, Typeface.BOLD);
+        down.setGravity(Gravity.CENTER);
+        down.setBackground(rounded(new int[]{palette.controlBackground}, 13, palette.controlStroke));
+        down.setClickable(position < tabOrder.size() - 1);
+        down.setFocusable(position < tabOrder.size() - 1);
+        down.setEnabled(position < tabOrder.size() - 1);
+        down.setAlpha(position < tabOrder.size() - 1 ? 1f : 0.35f);
+        down.setContentDescription("Déplacer " + label.getText() + " vers le bas");
+        LinearLayout.LayoutParams downParams = new LinearLayout.LayoutParams(dp(54), dp(54));
+        downParams.leftMargin = dp(8);
+        row.addView(down, downParams);
+
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = dp(8);
+        parent.addView(row, rowParams);
+
+        up.setOnClickListener(view -> moveTab(position, -1));
+        down.setOnClickListener(view -> moveTab(position, 1));
+    }
+
+    private void moveTab(int position, int delta) {
+        int target = position + delta;
+        if (position < 0 || target < 0 || target >= tabOrder.size()) return;
+        String moved = tabOrder.remove(position);
+        tabOrder.add(target, moved);
+        saveTabOrder();
+        renderCurrentTab();
     }
 
     private void showThemeDialog() {
@@ -488,17 +773,18 @@ public class MainActivity extends Activity {
     }
 
     private void addDialogThemeRow(LinearLayout parent, Dialog dialog, String themeId) {
-        ThemePalette option = resolvePalette(themeId);
+        ThemePalette option = getPalette(themeId);
         boolean selected = selectedThemeId.equals(themeId);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setPadding(dp(14), dp(13), dp(14), dp(13));
         row.setBackground(rounded(new int[]{selected ? palette.optionBackground : palette.dialogBackground},
                 16, selected ? palette.accentStart : palette.cardStroke));
         row.setClickable(true);
         row.setFocusable(true);
+        row.setMinimumHeight(dp(66));
 
         View swatch = new View(this);
         GradientDrawable swatchDrawable = new GradientDrawable(
@@ -540,15 +826,15 @@ public class MainActivity extends Activity {
             dialog.dismiss();
             applySystemBars();
             buildInterface();
-            refreshCount();
+            refreshCounts();
         });
     }
 
     private void addDialogAccentRow(LinearLayout parent, Dialog dialog, String accentId) {
         boolean selected = selectedAccentId.equals(accentId);
-        boolean isSystem = "system".equals(accentId);
+        boolean isDynamic = "system".equals(accentId);
         int[] swatchColors;
-        if (isSystem) {
+        if (isDynamic) {
             swatchColors = getSystemAccentColors();
             if (swatchColors == null) {
                 swatchColors = new int[]{Color.rgb(129, 119, 255), Color.rgb(93, 79, 231)};
@@ -560,11 +846,12 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setPadding(dp(14), dp(13), dp(14), dp(13));
         row.setBackground(rounded(new int[]{selected ? palette.optionBackground : palette.dialogBackground},
                 16, selected ? palette.accentStart : palette.cardStroke));
         row.setClickable(true);
         row.setFocusable(true);
+        row.setMinimumHeight(dp(66));
 
         View swatch = new View(this);
         GradientDrawable swatchDrawable = new GradientDrawable(
@@ -581,10 +868,10 @@ public class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         row.addView(labels, labelsParams);
 
-        TextView name = text(isSystem ? "Auto (Android)" : "Violet",
+        TextView name = text(isDynamic ? "Dynamique" : "Violet",
                 14, palette.text, Typeface.BOLD);
-        TextView description = text(isSystem
-                        ? "Couleurs Material You du fond d'écran · Android 12+"
+        TextView description = text(isDynamic
+                        ? "Couleur de base choisie sur cet appareil"
                         : "Le violet signature de Tally",
                 11, palette.muted, Typeface.NORMAL);
         labels.addView(name);
@@ -609,57 +896,83 @@ public class MainActivity extends Activity {
             dialog.dismiss();
             applySystemBars();
             buildInterface();
-            refreshCount();
+            refreshCounts();
         });
     }
 
-    private void increment() {
-        if (count < Long.MAX_VALUE) {
-            count++;
-            saveCount();
-            refreshCount();
+    private void increment(CounterItem item) {
+        if (item.value < Long.MAX_VALUE) {
+            item.value++;
+            saveCounter(item);
+            refreshCounts();
         }
     }
 
-    private void decrement() {
-        if (count > 0L) {
-            count--;
-            saveCount();
-            refreshCount();
+    private void decrement(CounterItem item) {
+        if (item.value > 0L) {
+            item.value--;
+            saveCounter(item);
+            refreshCounts();
         }
     }
 
-    private void saveCount() {
-        preferences.edit().putLong(KEY_COUNT, count).apply();
+    private void saveCounter(CounterItem item) {
+        preferences.edit().putLong(KEY_COUNT_PREFIX + item.id, item.value).apply();
     }
 
-    private void refreshCount() {
-        if (countView == null || decrementButton == null) return;
+    private long getTotal() {
+        long total = 0L;
+        for (CounterItem item : counters) {
+            if (Long.MAX_VALUE - total < item.value) return Long.MAX_VALUE;
+            total += item.value;
+        }
+        return total;
+    }
 
+    private void refreshCounts() {
         NumberFormat formatter = NumberFormat.getIntegerInstance(Locale.getDefault());
-        countView.setText(formatter.format(count));
-        float size = count >= 100_000_000L ? 43f
-                : count >= 10_000_000L ? 52f
-                : count >= 1_000_000L ? 62f
-                : count >= 100_000L ? 72f : 84f;
-        countView.setTextSize(size);
-
-        boolean canDecrement = count > 0L;
-        decrementButton.setEnabled(canDecrement);
-        decrementButton.setAlpha(canDecrement ? 1f : 0.42f);
+        long total = getTotal();
+        if (totalView != null) {
+            totalView.setText(formatter.format(total));
+            totalView.setTextSize(total >= 100_000_000L ? 38f
+                    : total >= 10_000_000L ? 44f
+                    : total >= 1_000_000L ? 48f : 54f);
+        }
+        if (resetButton != null) {
+            resetButton.setEnabled(total > 0L);
+            resetButton.setAlpha(total > 0L ? 1f : 0.42f);
+        }
+        for (CounterItem item : counters) {
+            if (item.valueView != null) {
+                item.valueView.setText(formatter.format(item.value));
+                item.valueView.setTextSize(item.value >= 10_000_000L ? 12f
+                        : item.value >= 1_000_000L ? 14f : 16f);
+            }
+            if (item.minusButton != null) {
+                boolean canDecrement = item.value > 0L;
+                item.minusButton.setEnabled(canDecrement);
+                item.minusButton.setAlpha(canDecrement ? 1f : 0.38f);
+            }
+            if (item.plusButton != null) {
+                boolean canIncrement = item.value < Long.MAX_VALUE;
+                item.plusButton.setEnabled(canIncrement);
+                item.plusButton.setAlpha(canIncrement ? 1f : 0.45f);
+            }
+        }
     }
 
     private void showResetConfirmation() {
-        if (count == 0L) return;
-
+        if (getTotal() == 0L) return;
         android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
-                .setTitle("Remettre à zéro ?")
-                .setMessage("Le compteur actuel sera effacé.")
+                .setTitle("Tout remettre à zéro ?")
+                .setMessage("Les compteurs Adultes, Enfants, Vélos, Chiens et Personnes en situation de handicap seront remis à zéro.")
                 .setNegativeButton("Annuler", (dialog, which) -> dialog.dismiss())
                 .setPositiveButton("Réinitialiser", (dialog, which) -> {
-                    count = 0L;
-                    saveCount();
-                    refreshCount();
+                    for (CounterItem item : counters) {
+                        item.value = 0L;
+                        saveCounter(item);
+                    }
+                    refreshCounts();
                 })
                 .create();
         alert.setOnShowListener(dialog -> {
@@ -713,13 +1026,6 @@ public class MainActivity extends Activity {
         drawable.setCornerRadius(dp(radiusDp));
         if (strokeColor != 0) drawable.setStroke(dp(1), strokeColor);
         return drawable;
-    }
-
-    private GradientDrawable ovalMask() {
-        GradientDrawable mask = new GradientDrawable();
-        mask.setShape(GradientDrawable.OVAL);
-        mask.setColor(Color.WHITE);
-        return mask;
     }
 
     private int dp(float value) {
