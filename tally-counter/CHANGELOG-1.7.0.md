@@ -1,8 +1,12 @@
-
 # Tally 1.7.0
 
-- Le thème secret est nommé **Pattounes** et reste masqué jusqu'à son déblocage.
-- Le skin n'apparaît qu'en dernière option dans la liste des thèmes, sous la section « Skin secret ».
-- Déblocage uniquement après dix touchers de la truffe du malinois sur la page À propos ; toucher le reste du portrait ne compte pas.
-- Pattounes devient un skin global : fond pixel art répétitif, palette rétro, typographie monospace, panneaux et boutons rectangulaires à bordures épaisses, boutons d'ajout avec empreinte pixel art, décor herbeux avec balle et boudin bleu.
-- Le skin conserve les onglets Compteur, Personnes et Réglages, les valeurs et les préférences existantes.
+- Ajout de l'onglet SIERA pour le suivi des véhicules autorisés et redirigés.
+- Journal local horodaté à la milliseconde, avec détails consultables.
+- Formulaire d'événement avec motif et description véhicule/individu.
+- Bouton Appel d'urgence avec délai réglable 3/5/10 s, seconde confirmation et ouverture du composeur 117 (aucun appel automatique).
+- Suppression de la catégorie Vélos de l'onglet Personnes.
+- Galerie à la place de Personnalisation ; thème Auto et descriptions raccourcies.
+- Suppression du libellé Boop et des indications de déblocage sous le portrait.
+- Cœurs pixel art qui apparaissent au toucher de la truffe, en quantité croissante ; message de déblocage mis à jour.
+- Icône du lanceur violet avec signe + blanc.
+- Workflow GitHub Actions : nouvelles tentatives en cas d'erreur temporaire de dépôt Maven.
