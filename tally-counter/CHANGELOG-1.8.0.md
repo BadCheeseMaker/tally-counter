@@ -1,3 +1,11 @@
+# Countarok 1.8.0
+
+- Renommage de l'application en **Countarok** (nom affiché, en-tête et page À propos). L'identifiant Android et les clés de stockage historiques restent inchangés pour permettre la mise à jour sans perdre les données.
+- Les boutons `−` et `+` de l'onglet Compteur occupent désormais tout l'espace vertical disponible sous le total.
+- Les initiales A, E et C sont remplacées par des pictogrammes épurés pour Adultes, Enfants et Chiens.
+- Le pictogramme carré de SIERA est remplacé par un panneau vert d'autoroute avec chaussées blanches, dans l'esprit de la signalisation suisse.
+- Ajout d'une action de réinitialisation SIERA avec confirmation : elle remet à zéro les véhicules autorisés, les véhicules redirigés et l'historique des événements.
+- Le workflow et l'artefact APK sont renommés Countarok.
 # Tally 1.7.0
 
 - Ajout de l'onglet SIERA pour le suivi des véhicules autorisés et redirigés.
