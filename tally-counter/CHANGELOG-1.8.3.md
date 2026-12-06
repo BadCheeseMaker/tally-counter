@@ -1,4 +1,4 @@
-# Countarok 1.8.0
+# Countarok 1.8.3
 
 - Renommage de l'application en **Countarok** (nom affiché, en-tête et page À propos). L'identifiant Android et les clés de stockage historiques restent inchangés pour permettre la mise à jour sans perdre les données.
 - Les boutons `−` et `+` de l'onglet Compteur occupent désormais tout l'espace vertical disponible sous le total.
