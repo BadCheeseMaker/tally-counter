@@ -504,16 +504,16 @@ public class MainActivity extends Activity {
                     : "siera".equals(tabId) ? "SIERA" : "Compteur";
             tab.setContentDescription("Ouvrir l'onglet " + tabLabel);
 
-            if ("siera".equals(tabId)) {
+            if ("siera".equals(tabId) || "people".equals(tabId)) {
                 ImageView icon = new ImageView(this);
-                icon.setImageResource(R.drawable.ic_motorway);
+                icon.setImageResource("siera".equals(tabId)
+                        ? R.drawable.ic_motorway : R.drawable.ic_adult);
                 icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 icon.setColorFilter(selected ? palette.accentStart : palette.muted);
                 icon.setAlpha(selected ? 1f : 0.82f);
                 tab.addView(icon, new LinearLayout.LayoutParams(dp(27), dp(27)));
             } else {
-                String tabIcon = "settings".equals(tabId) ? "⚙"
-                        : "people".equals(tabId) ? "♙" : "＋";
+                String tabIcon = "settings".equals(tabId) ? "⚙" : "＋";
                 TextView icon = text(tabIcon, 22, selected ? palette.accentStart : palette.muted, Typeface.BOLD);
                 icon.setGravity(Gravity.CENTER);
                 tab.addView(icon, new LinearLayout.LayoutParams(
@@ -776,15 +776,15 @@ public class MainActivity extends Activity {
         historyTitle.setLetterSpacing(0.12f);
         historyHeader.addView(historyTitle, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView sieraBack = text("←", 32, palette.accentStart, Typeface.BOLD);
-        sieraBack.setGravity(Gravity.CENTER);
-        sieraBack.setBackground(rounded(new int[]{palette.optionBackground}, 13, palette.cardStroke));
-        sieraBack.setClickable(true);
-        sieraBack.setFocusable(true);
-        sieraBack.setContentDescription("Retour à l'onglet précédent");
-        sieraBack.setMinimumWidth(dp(52));
-        historyHeader.addView(sieraBack, new LinearLayout.LayoutParams(dp(54), dp(50)));
-        sieraBack.setOnClickListener(view -> returnFromSiera());
+        TextView sieraReset = text("↻", 32, palette.accentStart, Typeface.BOLD);
+        sieraReset.setGravity(Gravity.CENTER);
+        sieraReset.setBackground(rounded(new int[]{palette.optionBackground}, 13, palette.cardStroke));
+        sieraReset.setClickable(true);
+        sieraReset.setFocusable(true);
+        sieraReset.setContentDescription("Réinitialiser les compteurs et l'historique SIERA");
+        sieraReset.setMinimumWidth(dp(52));
+        historyHeader.addView(sieraReset, new LinearLayout.LayoutParams(dp(54), dp(50)));
+        sieraReset.setOnClickListener(view -> showSieraResetConfirmation());
         content.addView(historyHeader, historyHeaderParams);
         if (records.isEmpty()) {
             TextView empty = text("Aucun enregistrement pour le moment.", 13, palette.muted, Typeface.NORMAL);
@@ -897,6 +897,30 @@ public class MainActivity extends Activity {
         return new SimpleDateFormat("dd.MM.yyyy  HH:mm:ss.SSS", Locale.getDefault()).format(new Date(timestamp));
     }
 
+
+    private void showSieraResetConfirmation() {
+        long allowed = preferences.getLong(KEY_SIERA_ALLOWED, 0L);
+        long redirected = preferences.getLong(KEY_SIERA_REDIRECTED, 0L);
+        boolean hasRecords = !readSieraRecords().isEmpty();
+        if (allowed == 0L && redirected == 0L && !hasRecords) return;
+
+        android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
+                .setTitle("Réinitialiser SIERA ?")
+                .setMessage("Les compteurs de véhicules et tout l'historique SIERA, y compris les événements détaillés, seront supprimés.")
+                .setNegativeButton("Annuler", (dialog, which) -> dialog.dismiss())
+                .setPositiveButton("Réinitialiser", (dialog, which) -> {
+                    preferences.edit()
+                            .putLong(KEY_SIERA_ALLOWED, 0L)
+                            .putLong(KEY_SIERA_REDIRECTED, 0L)
+                            .putString(KEY_SIERA_LOG, "[]")
+                            .apply();
+                    resetEmergencyFlowState();
+                    renderCurrentTab();
+                })
+                .create();
+        styleAlert(alert);
+        alert.show();
+    }
 
     private void returnFromSiera() {
         resetEmergencyFlowState();
@@ -1520,15 +1544,15 @@ public class MainActivity extends Activity {
         String tabLabel = "settings".equals(tabId) ? "Réglages"
                 : "people".equals(tabId) ? "Personnes"
                 : "siera".equals(tabId) ? "SIERA" : "Compteur";
-        if ("siera".equals(tabId)) {
+        if ("siera".equals(tabId) || "people".equals(tabId)) {
             ImageView icon = new ImageView(this);
-            icon.setImageResource(R.drawable.ic_motorway);
+            icon.setImageResource("siera".equals(tabId)
+                    ? R.drawable.ic_motorway : R.drawable.ic_adult);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             icon.setColorFilter(palette.accentStart);
             row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
         } else {
-            String tabIcon = "settings".equals(tabId) ? "⚙"
-                    : "people".equals(tabId) ? "♙" : "＋";
+            String tabIcon = "settings".equals(tabId) ? "⚙" : "＋";
             TextView icon = text(tabIcon, 22, palette.accentStart, Typeface.BOLD);
             icon.setGravity(Gravity.CENTER);
             row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(48)));
