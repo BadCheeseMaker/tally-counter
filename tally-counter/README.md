@@ -1,57 +1,47 @@
-
 # Tally 1.7.0
 
 Tally est un petit compteur Android open source, hors ligne et sans compte, pensé pour une utilisation rapide sur le terrain.
 
 ## Navigation
 
-L'application dispose de trois onglets réorganisables depuis Réglages :
+L'application propose quatre onglets réorganisables depuis Réglages :
 
-- **Compteur** : le compteur simple d'origine, avec un grand bouton `+` et un grand bouton `−`.
-- **Personnes** : quatre compteurs indépendants — Adultes, Enfants, Vélos et Chiens — avec un total général.
-- **Réglages** : thèmes, accents, ordre des onglets et À propos.
+- **Compteur** : compteur simple d'origine, avec grands boutons `+` et `−`.
+- **Personnes** : compteurs Adultes, Enfants et Chiens, avec total général.
+- **SIERA** : suivi des véhicules autorisés et redirigés, journal horodaté et saisie d'événements avec motif et description.
+- **Réglages** : galerie des thèmes, accents, ordre des onglets, délai de confirmation d'appel d'urgence et À propos.
 
-Le compteur simple reste l'écran ouvert par défaut. Les boutons principaux sont volontairement grands et espacés pour faciliter l'utilisation avec des gants.
+Les boutons de comptage sont grands et espacés pour faciliter l'utilisation avec des gants.
 
-## Données et mise à jour
+## SIERA
 
-Les valeurs sont stockées localement sur l'appareil. Lors d'une mise à jour depuis les versions précédentes :
+Chaque ajout de véhicule autorisé ou redirigé crée une entrée horodatée (date, heure et millisecondes). Le bouton jaune **Événement** permet d'enregistrer un motif et une description du véhicule ou de l'individu. Les entrées de l'historique peuvent être ouvertes pour consulter les détails. Les 500 derniers enregistrements sont conservés localement sur l'appareil.
 
-- Le compteur historique unique est repris dans l'onglet **Compteur** lorsqu'il n'a pas déjà été migré vers des catégories.
-- Les valeurs Adultes, Enfants, Vélos et Chiens déjà enregistrées sont conservées dans **Personnes**.
-- L'ancienne catégorie « Personnes en situation de handicap » n'est plus affichée ni incluse dans le total.
+Le bouton rouge **Appel d'urgence** démarre un délai de sécurité configurable (3, 5 ou 10 secondes). À la fin du compte à rebours, une seconde pression ouvre le composeur Android avec le 117 prérempli. L'application ne passe pas d'appel automatiquement : l'utilisateur doit encore confirmer dans le composeur du téléphone. Le délai peut être annulé et se réinitialise lorsque l'application passe en arrière-plan.
+
+## Données et confidentialité
+
+Les compteurs, les préférences et l'historique SIERA sont stockés localement sur l'appareil. Aucun compte ni connexion réseau n'est nécessaire pour les fonctions de comptage. Éviter de saisir des informations personnelles non nécessaires et respecter les procédures de l'employeur concernant les rapports et données opérationnelles.
 
 ## Apparence
 
-- Système (auto), Nuit, AMOLED noir pur, Clair, Océan, Forêt et le skin secret **Pattounes**.
-- Accents Violet ou Dynamique.
-- Dynamique reprend la couleur de base choisie sur l'appareil (Android 12+). Sur les versions plus anciennes, Tally utilise le violet.
-- Le thème Clair est dessiné explicitement par Tally et Android Force Dark est désactivé.
-- Le skin secret **Pattounes** apparaît tout en bas de la liste des thèmes après déblocage. Pour le débloquer, toucher dix fois la truffe du malinois sur la page À propos (les autres zones de l'image ne comptent pas).
-- Pattounes transforme l'ensemble de l'interface : palette de jeu rétro, arrière-plan à motifs pixel art, typographie monospace, panneaux et contrôles carrés à bordures épaisses, boutons `+` en empreintes pixelisées et bande de décor herbeux avec balle de tennis, boudin bleu et mascotte.
-- Le portrait de la mascotte est un sprite pixel art sans texte. « Boop » est un libellé normal affiché sous le cadre dans l'application.
+- Auto, Nuit, AMOLED noir pur, Clair, Océan, Forêt et le skin secret **Pattounes**.
+- Accents Violet ou Dynamique. Dynamique suit les couleurs du téléphone (Android 12+).
+- Le thème secret **Pattounes** apparaît dans la galerie après déblocage en touchant dix fois la truffe du malinois dans À propos.
+- Les touchers de la truffe déclenchent des cœurs originaux en pixel art, en nombre croissant. Le message de déblocage est : « Vous avez flairé quelque chose de nouveau dans la galerie ! »
+- Pattounes transforme toute l'interface en univers pixel art : palette rétro, panneaux carrés, empreintes, herbe, balle de tennis, boudin bleu et mascotte.
 
 ## À propos et code source
 
-La page À propos affiche le crédit **BadCheeseMaker**, le logo GitHub et un lien cliquable vers le dépôt public. Le portrait pixel art du malinois est inclus dans les ressources de l’application et dans le dépôt (la photo originale n’est pas incluse) :
+La page À propos affiche le crédit **BadCheeseMaker**, le logo GitHub et un lien vers le dépôt :
 
 https://github.com/BadCheeseMaker/tally-counter
 
-Le projet est distribué sous licence MIT. Le portrait pixel art de la mascotte est inclus dans les ressources de l'application et dans le dépôt.
+Le portrait pixel art du malinois est intégré au dépôt et à l'application. La photo originale n'est pas incluse. Le projet est distribué sous licence MIT.
 
 ## Compilation APK
 
-Le dépôt est organisé ainsi :
-
-```text
-.github/workflows/build-apk.yml
-tally-counter/
-  app/
-  build.gradle
-  settings.gradle
-```
-
-GitHub Actions compile un APK debug après un push sur `main` ou `master`, ou manuellement depuis Actions → **Tally - Build APK** → **Run workflow**.
+GitHub Actions compile un APK debug après un push sur `main` ou `master`, ou manuellement depuis Actions → **Tally - Build APK** → **Run workflow**. Le workflow effectue jusqu'à trois tentatives en cas d'erreur temporaire de téléchargement de dépendances.
 
 L'artefact s'appelle `tally-debug-apk`. Le fichier à installer est `app-debug.apk`.
 
