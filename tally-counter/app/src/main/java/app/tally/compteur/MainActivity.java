@@ -211,14 +211,14 @@ public class MainActivity extends Activity {
                         Color.BLACK, Color.rgb(42, 42, 42), Color.rgb(126, 126, 134),
                         Color.rgb(143, 115, 255), Color.rgb(57, 130, 255), Color.BLACK, Color.BLACK);
             case "light":
-                // Explicit light surfaces and dark text. Force Dark is disabled in AppTheme
-                // so Android does not automatically recolor these surfaces on dark devices.
+                // Pure white, Discord-inspired light theme with explicit dark text.
+                // Force Dark is disabled in AppTheme so Android never flips these colors.
                 return new ThemePalette("light", "Clair", "Blanc lumineux et épuré",
-                        Color.rgb(247, 248, 252), Color.rgb(235, 239, 247), Color.WHITE, Color.rgb(252, 253, 255), Color.rgb(218, 224, 237),
-                        Color.rgb(28, 34, 50), Color.rgb(100, 110, 130), Color.rgb(229, 234, 245), Color.rgb(75, 86, 110),
-                        Color.rgb(233, 237, 247), Color.rgb(239, 242, 249), Color.rgb(207, 215, 231),
-                        Color.rgb(239, 242, 249), Color.rgb(213, 220, 235), Color.rgb(120, 130, 150),
-                        Color.rgb(119, 99, 245), Color.rgb(57, 126, 239), Color.rgb(242, 244, 250), Color.WHITE);
+                        Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE, Color.rgb(226, 230, 237),
+                        Color.rgb(35, 39, 47), Color.rgb(103, 112, 124), Color.rgb(243, 244, 246), Color.rgb(75, 85, 99),
+                        Color.rgb(243, 244, 246), Color.rgb(248, 249, 251), Color.rgb(220, 224, 231),
+                        Color.rgb(243, 244, 246), Color.rgb(220, 224, 231), Color.rgb(120, 130, 150),
+                        Color.rgb(119, 99, 245), Color.rgb(57, 126, 239), Color.rgb(243, 244, 246), Color.WHITE);
             case "ocean":
                 return new ThemePalette("ocean", "Océan", "Bleu profond et frais",
                         Color.rgb(5, 24, 39), Color.rgb(8, 39, 59), Color.rgb(12, 48, 69), Color.rgb(15, 57, 79), Color.rgb(35, 81, 105),
@@ -776,7 +776,7 @@ public class MainActivity extends Activity {
         historyTitle.setLetterSpacing(0.12f);
         historyHeader.addView(historyTitle, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView sieraReset = text("↻", 32, palette.accentStart, Typeface.BOLD);
+        TextView sieraReset = text("↺", 32, palette.accentStart, Typeface.BOLD);
         sieraReset.setGravity(Gravity.CENTER);
         sieraReset.setBackground(rounded(new int[]{palette.optionBackground}, 13, palette.cardStroke));
         sieraReset.setClickable(true);
@@ -990,7 +990,7 @@ public class MainActivity extends Activity {
         form.addView(motifLabel);
         EditText motifInput = new EditText(this);
         motifInput.setSingleLine(true);
-        motifInput.setHint("Ex. anomalie, accès, incident…");
+        styleThemedInput(motifInput);
         form.addView(motifInput, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));
         TextView descriptionLabel = text("Description du véhicule / de l'individu", 13, palette.text, Typeface.BOLD);
@@ -999,7 +999,7 @@ public class MainActivity extends Activity {
         descLabelParams.topMargin = dp(10);
         form.addView(descriptionLabel, descLabelParams);
         EditText descriptionInput = new EditText(this);
-        descriptionInput.setHint("Description utile à retrouver plus tard");
+        styleThemedInput(descriptionInput);
         descriptionInput.setGravity(Gravity.TOP | Gravity.START);
         descriptionInput.setMinLines(3);
         descriptionInput.setMaxLines(5);
@@ -1015,10 +1015,9 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Annuler", null)
                 .setPositiveButton("Enregistrer", null)
                 .create();
+        styleAlert(alert);
         alert.show();
-        if (alert.getWindow() != null) alert.getWindow().setBackgroundDrawable(new ColorDrawable(palette.dialogBackground));
         Button positive = alert.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
-        Button negative = alert.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
         if (positive != null) {
             positive.setTextColor(palette.accentStart);
             positive.setOnClickListener(view -> {
@@ -1033,7 +1032,17 @@ public class MainActivity extends Activity {
                 renderCurrentTab();
             });
         }
-        if (negative != null) negative.setTextColor(palette.muted);
+    }
+
+    private void styleThemedInput(EditText input) {
+        // Explicitly set input and cursor-related colors: Android's Light base theme
+        // otherwise keeps black EditText text even when the app palette is dark.
+        input.setTextColor(palette.text);
+        input.setHintTextColor(palette.muted);
+        input.setHighlightColor(palette.accentStart);
+        input.setBackground(rounded(new int[]{palette.controlBackground}, 12, palette.controlStroke));
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        input.setSelectAllOnFocus(false);
     }
 
     private void addEmergencyDelaySetting(LinearLayout parent) {
@@ -1863,7 +1872,27 @@ public class MainActivity extends Activity {
             android.widget.Button positive = alert.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
             if (negative != null) negative.setTextColor(palette.muted);
             if (positive != null) positive.setTextColor(palette.accentStart);
+
+            // Single-choice dialogs (notably the emergency confirmation delay) use
+            // platform list rows. Recolor them explicitly to follow the selected theme.
+            android.widget.ListView list = alert.getListView();
+            if (list != null) {
+                list.setBackgroundColor(palette.dialogBackground);
+                list.post(() -> applyPaletteTextColor(list, palette.text));
+            }
         });
+    }
+
+    private void applyPaletteTextColor(View view, int color) {
+        if (view instanceof TextView) {
+            ((TextView) view).setTextColor(color);
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                applyPaletteTextColor(group.getChildAt(i), color);
+            }
+        }
     }
 
     private void increment(CounterItem item) {
