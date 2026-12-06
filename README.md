@@ -1,19 +1,19 @@
-# Countarok 1.8.0
+# Countarok 1.8.2
 
-Countarok est un compteur Android open source, hors ligne et sans compte, pensé pour une utilisation rapide sur le terrain.
+Countarok est un compteur Android hors ligne, pensé pour une utilisation rapide sur le terrain.
 
 ## Onglets
 
-- **Compteur** : compteur simple avec un total et deux très grands boutons `−` et `+`, dimensionnés pour occuper l'espace disponible et rester faciles à toucher avec des gants.
-- **Personnes** : trois compteurs indépendants — Adultes, Enfants et Chiens — avec pictogrammes dédiés et total général.
-- **SIERA** : véhicules autorisés, véhicules redirigés, événements détaillés, historique horodaté et réinitialisation globale des compteurs et de l'historique.
-- **Réglages** : thèmes, accents, ordre des onglets, délai de confirmation de l'appel d'urgence et À propos.
+- **Compteur** : compteur simple avec un total et deux très grands boutons `−` et `+`, qui occupent l'espace disponible pour être faciles à utiliser avec des gants.
+- **Personnes** : trois compteurs indépendants — Adultes, Enfants et Chiens — avec pictogrammes violets et total général.
+- **SIERA** : pictogramme de l'autoroute suisse 4.01 en violet, véhicules autorisés, véhicules redirigés, événements détaillés et historique horodaté. Une flèche de retour agrandie permet de revenir à l'onglet utilisé avant SIERA.
+- **Réglages** : thèmes, accents, ordre des onglets, délai de confirmation de l'appel d'urgence et informations sur l'application.
 
 Les onglets restent réorganisables depuis Réglages. Les données sont stockées localement sur l'appareil.
 
 ## SIERA
 
-Chaque ajout de véhicule enregistre la date et l'heure. Le bouton **Événement** permet d'enregistrer un motif et une description du véhicule ou de l'individu. Chaque ligne d'historique est consultable. Le bouton **Réinitialiser** de l'historique remet à zéro les deux compteurs et efface le journal après confirmation.
+Chaque ajout de véhicule enregistre la date et l'heure. Le bouton **Événement** permet d'enregistrer un motif et une description du véhicule ou de l'individu. Chaque ligne d'historique est consultable. La flèche de retour en haut de l'historique ramène à l'onglet précédemment ouvert.
 
 Le bouton **Appel d'urgence** conserve une double action de sécurité : premier appui, compte à rebours de 3, 5 ou 10 secondes ; second appui, ouverture du composeur Android avec le 117 prérempli. L'appel n'est pas déclenché automatiquement.
 
@@ -21,16 +21,16 @@ Le bouton **Appel d'urgence** conserve une double action de sécurité : premier
 
 - Auto, Nuit, AMOLED noir pur, Clair, Océan, Forêt et le skin secret **Pattounes**.
 - Accents Violet ou Dynamique.
-- Le skin Pattounes reste déverrouillable en touchant dix fois la truffe du malinois sur la page À propos.
+- Le skin Pattounes reste déverrouillable en touchant dix fois la truffe du malinois sur la page d'informations de l'application.
 - Le portrait pixel art de la mascotte est inclus dans les ressources de l'application ; la photo originale n'est pas incluse.
 
-## À propos et code source
+## Informations et code source
 
-Le crédit développeur est **BadCheeseMaker**. Le dépôt public reste accessible ici :
+Le crédit développeur est **BadCheeseMaker**. La page d'informations présente la mention « C'est pour le travail. » et un lien vers le dépôt public :
 
 https://github.com/BadCheeseMaker/tally-counter
 
-Le projet est distribué sous licence MIT.
+Le projet est distribué sous licence MIT. Le pictogramme de chien adapté de Material Design Icons est signalé dans `THIRD-PARTY-NOTICES.md`.
 
 ## Compilation APK
 
