@@ -1,4 +1,5 @@
-# Tally 1.6.2
+
+# Tally 1.7.0
 
 - Le thème secret est nommé **Pattounes** et reste masqué jusqu'à son déblocage.
 - Le skin n'apparaît qu'en dernière option dans la liste des thèmes, sous la section « Skin secret ».
