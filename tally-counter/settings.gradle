@@ -14,5 +14,5 @@ pluginManagement {
     }
 }
 
-rootProject.name = 'TallyCounter'
+rootProject.name = 'Countarok'
 include ':app'
