@@ -19,7 +19,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
-import android.os.CountDownTimer;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -62,7 +61,6 @@ public class MainActivity extends Activity {
     private static final String KEY_SIERA_LOG = "siera_log_v1";
     private static final String KEY_SIERA_ALLOWED = "siera_allowed_count";
     private static final String KEY_SIERA_REDIRECTED = "siera_redirected_count";
-    private static final String KEY_EMERGENCY_DELAY = "emergency_delay_seconds";
 
     private SharedPreferences preferences;
     private String selectedThemeId = "night";
@@ -70,12 +68,7 @@ public class MainActivity extends Activity {
     private ThemePalette palette;
     private long simpleCount = 0L;
     private boolean pattouneUnlocked = false;
-    private int emergencyDelaySeconds = 5;
-    private CountDownTimer emergencyTimer;
-    private boolean emergencyWaiting = false;
-    private boolean emergencyReady = false;
     private TextView emergencyButton;
-    private TextView emergencyCancelButton;
 
     private TextView simpleValueView;
     private TextView simpleMinusButton;
@@ -213,12 +206,12 @@ public class MainActivity extends Activity {
             case "light":
                 // Pure white, Discord-inspired light theme with explicit dark text.
                 // Force Dark is disabled in AppTheme so Android never flips these colors.
-                return new ThemePalette("light", "Clair", "Blanc lumineux et épuré",
-                        Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE, Color.rgb(226, 230, 237),
-                        Color.rgb(35, 39, 47), Color.rgb(103, 112, 124), Color.rgb(243, 244, 246), Color.rgb(75, 85, 99),
-                        Color.rgb(243, 244, 246), Color.rgb(248, 249, 251), Color.rgb(220, 224, 231),
-                        Color.rgb(243, 244, 246), Color.rgb(220, 224, 231), Color.rgb(120, 130, 150),
-                        Color.rgb(119, 99, 245), Color.rgb(57, 126, 239), Color.rgb(243, 244, 246), Color.WHITE);
+                return new ThemePalette("light", "Clair", "Blanc et épuré",
+                        Color.WHITE, Color.WHITE, Color.WHITE, Color.WHITE, Color.rgb(226, 229, 235),
+                        Color.rgb(32, 34, 39), Color.rgb(92, 99, 112), Color.rgb(242, 243, 246), Color.rgb(64, 68, 78),
+                        Color.rgb(242, 243, 246), Color.rgb(247, 248, 250), Color.rgb(222, 225, 231),
+                        Color.rgb(243, 244, 247), Color.rgb(222, 225, 231), Color.rgb(112, 119, 134),
+                        Color.rgb(129, 119, 255), Color.rgb(93, 79, 231), Color.rgb(246, 247, 249), Color.WHITE);
             case "ocean":
                 return new ThemePalette("ocean", "Océan", "Bleu profond et frais",
                         Color.rgb(5, 24, 39), Color.rgb(8, 39, 59), Color.rgb(12, 48, 69), Color.rgb(15, 57, 79), Color.rgb(35, 81, 105),
@@ -286,20 +279,12 @@ public class MainActivity extends Activity {
         preferences = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         selectedThemeId = preferences.getString(KEY_THEME, "night");
         selectedAccentId = preferences.getString(KEY_ACCENT, "violet");
-        emergencyDelaySeconds = preferences.getInt(KEY_EMERGENCY_DELAY, 5);
-        if (emergencyDelaySeconds != 3 && emergencyDelaySeconds != 5 && emergencyDelaySeconds != 10) emergencyDelaySeconds = 5;
         loadTabOrder();
         loadCounters();
         palette = resolvePalette(selectedThemeId);
         applySystemBars();
         buildInterface();
         refreshCounts();
-    }
-
-    @Override
-    protected void onPause() {
-        resetEmergencyFlowState();
-        super.onPause();
     }
 
     private void loadCounters() {
@@ -340,10 +325,14 @@ public class MainActivity extends Activity {
 
     private void applySystemBars() {
         Window window = getWindow();
-        window.setStatusBarColor(palette.backgroundTop);
-        window.setNavigationBarColor(palette.backgroundBottom);
+        // The app draws edge-to-edge; buildInterface applies system insets as root
+        // padding so the header is kept clear of the clock, camera and navigation bar.
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
 
-        int flags = 0;
+        int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         if ("light".equals(palette.id)) {
             flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -351,10 +340,8 @@ public class MainActivity extends Activity {
             }
         }
         window.getDecorView().setSystemUiVisibility(flags);
-        // Keep Android's normal system-bar insets. This avoids content being placed
-        // underneath the status/navigation bars on recent Android versions.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(true);
+            window.setDecorFitsSystemWindows(false);
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.setNavigationBarContrastEnforced(false);
@@ -452,6 +439,15 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(76)));
 
         setContentView(root);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            int left = insets.getSystemWindowInsetLeft();
+            int top = insets.getSystemWindowInsetTop();
+            int right = insets.getSystemWindowInsetRight();
+            int bottom = insets.getSystemWindowInsetBottom();
+            view.setPadding(left, top, right, bottom);
+            return insets.consumeSystemWindowInsets();
+        });
+        root.requestApplyInsets();
         renderCurrentTab();
     }
 
@@ -464,7 +460,6 @@ public class MainActivity extends Activity {
         simpleMinusButton = null;
         simplePlusButton = null;
         emergencyButton = null;
-        emergencyCancelButton = null;
         for (CounterItem item : counters) {
             item.valueView = null;
             item.minusButton = null;
@@ -480,7 +475,6 @@ public class MainActivity extends Activity {
         } else {
             buildSimpleCounterScreen(screenContainer);
         }
-        if (!"siera".equals(currentTab)) resetEmergencyFlowState();
         buildBottomNavigation();
         refreshCounts();
     }
@@ -537,7 +531,6 @@ public class MainActivity extends Activity {
                     if ("siera".equals(tabId) && !"siera".equals(currentTab)) {
                         tabBeforeSiera = currentTab;
                     }
-                    if ("siera".equals(currentTab)) resetEmergencyFlowState();
                     currentTab = tabId;
                     renderCurrentTab();
                 }
@@ -751,7 +744,7 @@ public class MainActivity extends Activity {
         addSieraActionButton(content, "Véhicules redirigés", redirected, Color.rgb(55, 103, 157),
                 () -> recordSieraVehicle("Véhicule redirigé", false));
 
-        TextView eventButton = text("ÉVÉNEMENT  +", 18, Color.rgb(47, 37, 10), Typeface.BOLD);
+        TextView eventButton = text("Nouvel Événement", 18, Color.rgb(47, 37, 10), Typeface.BOLD);
         eventButton.setGravity(Gravity.CENTER);
         eventButton.setBackground(rounded(new int[]{Color.rgb(244, 190, 58), Color.rgb(231, 163, 38)}, 16,
                 Color.rgb(179, 125, 28)));
@@ -787,7 +780,7 @@ public class MainActivity extends Activity {
         sieraReset.setOnClickListener(view -> showSieraResetConfirmation());
         content.addView(historyHeader, historyHeaderParams);
         if (records.isEmpty()) {
-            TextView empty = text("Aucun enregistrement pour le moment.", 13, palette.muted, Typeface.NORMAL);
+            TextView empty = text("Aucun rapport pour le moment.", 13, palette.muted, Typeface.NORMAL);
             empty.setPadding(dp(4), dp(10), dp(4), dp(14));
             content.addView(empty);
         } else {
@@ -803,8 +796,14 @@ public class MainActivity extends Activity {
         emergencyPanel.setOrientation(LinearLayout.VERTICAL);
         emergencyPanel.setPadding(dp(18), dp(7), dp(18), dp(9));
         emergencyPanel.setBackgroundColor(palette.backgroundBottom);
-        emergencyButton = text(getEmergencyButtonLabel(), 17, Color.WHITE, Typeface.BOLD);
+        emergencyButton = text("Appel d'urgence", 17, Color.WHITE, Typeface.BOLD);
         emergencyButton.setGravity(Gravity.CENTER);
+        Drawable phoneIcon = getDrawable(R.drawable.ic_phone).mutate();
+        phoneIcon.setTint(Color.WHITE);
+        phoneIcon.setBounds(0, 0, dp(23), dp(23));
+        emergencyButton.setCompoundDrawablesRelative(phoneIcon, null, null, null);
+        emergencyButton.setCompoundDrawablePadding(dp(10));
+        emergencyButton.setContentDescription("Appel d'urgence au 117");
         emergencyButton.setBackground(rounded(new int[]{Color.rgb(190, 35, 45), Color.rgb(150, 22, 32)}, 16,
                 Color.rgb(115, 17, 25)));
         emergencyButton.setMinimumHeight(dp(62));
@@ -812,17 +811,7 @@ public class MainActivity extends Activity {
         emergencyButton.setFocusable(true);
         emergencyPanel.addView(emergencyButton, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(62)));
-        emergencyButton.setOnClickListener(view -> onEmergencyButtonPressed());
-
-        emergencyCancelButton = text("Annuler la préparation", 12, palette.muted, Typeface.BOLD);
-        emergencyCancelButton.setGravity(Gravity.CENTER);
-        emergencyCancelButton.setVisibility(emergencyWaiting || emergencyReady ? View.VISIBLE : View.GONE);
-        emergencyPanel.addView(emergencyCancelButton, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
-        emergencyCancelButton.setOnClickListener(view -> {
-            resetEmergencyFlowState();
-            renderCurrentTab();
-        });
+        emergencyButton.setOnClickListener(view -> openEmergencyDialer());
         parent.addView(emergencyPanel, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
@@ -914,23 +903,11 @@ public class MainActivity extends Activity {
                             .putLong(KEY_SIERA_REDIRECTED, 0L)
                             .putString(KEY_SIERA_LOG, "[]")
                             .apply();
-                    resetEmergencyFlowState();
                     renderCurrentTab();
                 })
                 .create();
         styleAlert(alert);
         alert.show();
-    }
-
-    private void returnFromSiera() {
-        resetEmergencyFlowState();
-        String destination = tabBeforeSiera;
-        if (destination == null || destination.isEmpty() || "siera".equals(destination)
-                || !tabOrder.contains(destination)) {
-            destination = tabOrder.contains("people") ? "people" : "count";
-        }
-        currentTab = destination;
-        renderCurrentTab();
     }
 
     private void addSieraHistoryRow(LinearLayout parent, SieraRecord record) {
@@ -1010,7 +987,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(112)));
 
         android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
-                .setTitle("Nouvel événement")
+                .setTitle("Nouvel Événement")
                 .setView(form)
                 .setNegativeButton("Annuler", null)
                 .setPositiveButton("Enregistrer", null)
@@ -1045,100 +1022,15 @@ public class MainActivity extends Activity {
         input.setSelectAllOnFocus(false);
     }
 
-    private void addEmergencyDelaySetting(LinearLayout parent) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(14), dp(12), dp(14), dp(12));
-        row.setBackground(rounded(new int[]{palette.cardTop, palette.cardBottom}, 17, palette.cardStroke));
-        row.setClickable(true);
-        row.setFocusable(true);
-        LinearLayout labels = new LinearLayout(this);
-        labels.setOrientation(LinearLayout.VERTICAL);
-        TextView title = text("Délai avant confirmation", 14, palette.text, Typeface.BOLD);
-        labels.addView(title);
-        TextView subtitle = text("Compte à rebours avant la seconde confirmation", 11, palette.muted, Typeface.NORMAL);
-        LinearLayout.LayoutParams subtitleParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subtitleParams.topMargin = dp(3);
-        labels.addView(subtitle, subtitleParams);
-        row.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView value = text(emergencyDelaySeconds + " s  ›", 14, palette.accentStart, Typeface.BOLD);
-        row.addView(value);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(8);
-        parent.addView(row, params);
-        row.setOnClickListener(view -> showEmergencyDelayDialog());
-    }
-
-    private void showEmergencyDelayDialog() {
-        String[] options = {"3 secondes", "5 secondes", "10 secondes"};
-        int selected = emergencyDelaySeconds == 3 ? 0 : emergencyDelaySeconds == 10 ? 2 : 1;
-        android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
-                .setTitle("Délai de confirmation")
-                .setSingleChoiceItems(options, selected, (dialog, which) -> {
-                    emergencyDelaySeconds = which == 0 ? 3 : which == 1 ? 5 : 10;
-                    preferences.edit().putInt(KEY_EMERGENCY_DELAY, emergencyDelaySeconds).apply();
-                    dialog.dismiss();
-                    renderCurrentTab();
-                }).setNegativeButton("Fermer", null).create();
-        styleAlert(alert);
-        alert.show();
-    }
-
-    private String getEmergencyButtonLabel() {
-        if (emergencyWaiting) return "Préparation de l'appel…";
-        if (emergencyReady) return "Confirmer l'appel au 117";
-        return "Appel d'urgence";
-    }
-
-    private void onEmergencyButtonPressed() {
-        if (emergencyReady) {
-            resetEmergencyFlowState();
-            try {
-                Intent dial = new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "117", null));
-                startActivity(dial);
-            } catch (Exception ignored) {
-                Toast.makeText(this, "Impossible d'ouvrir le téléphone.", Toast.LENGTH_SHORT).show();
-            }
-            return;
+    private void openEmergencyDialer() {
+        try {
+            // ACTION_DIAL opens the phone app with 117 prefilled. Android still
+            // requires the user to tap the call button; Countarok never calls silently.
+            Intent dial = new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", "117", null));
+            startActivity(dial);
+        } catch (Exception ignored) {
+            Toast.makeText(this, "Impossible d'ouvrir le téléphone.", Toast.LENGTH_SHORT).show();
         }
-        if (emergencyWaiting) {
-            Toast.makeText(this, "Patiente jusqu'à la fin du compte à rebours, puis confirme.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        emergencyWaiting = true;
-        emergencyReady = false;
-        if (emergencyButton != null) emergencyButton.setText("Patientez… " + emergencyDelaySeconds + " s");
-        if (emergencyCancelButton != null) emergencyCancelButton.setVisibility(View.VISIBLE);
-        final long duration = emergencyDelaySeconds * 1000L;
-        emergencyTimer = new CountDownTimer(duration, 250L) {
-            @Override public void onTick(long millisUntilFinished) {
-                if (emergencyButton != null) {
-                    emergencyButton.setText("Patientez… " + ((millisUntilFinished + 999L) / 1000L) + " s");
-                }
-            }
-            @Override public void onFinish() {
-                emergencyWaiting = false;
-                emergencyReady = true;
-                if (emergencyButton != null) emergencyButton.setText(getEmergencyButtonLabel());
-                if (emergencyCancelButton != null) emergencyCancelButton.setVisibility(View.VISIBLE);
-                Toast.makeText(MainActivity.this, "Appuyez une seconde fois pour ouvrir le 117.", Toast.LENGTH_LONG).show();
-            }
-        }.start();
-        if (emergencyCancelButton != null) emergencyCancelButton.setVisibility(View.VISIBLE);
-    }
-
-    private void resetEmergencyFlowState() {
-        if (emergencyTimer != null) {
-            emergencyTimer.cancel();
-            emergencyTimer = null;
-        }
-        emergencyWaiting = false;
-        emergencyReady = false;
-        if (emergencyButton != null) emergencyButton.setText(getEmergencyButtonLabel());
-        if (emergencyCancelButton != null) emergencyCancelButton.setVisibility(View.GONE);
     }
 
     private int getCounterIconResource(String counterId) {
@@ -1305,9 +1197,6 @@ public class MainActivity extends Activity {
             addTabOrderRow(content, tabOrder.get(i), i);
         }
 
-        addSectionLabel(content, "SÉCURITÉ");
-        addEmergencyDelaySetting(content);
-
         addAboutCard(content);
 
         scrollView.addView(content);
@@ -1369,7 +1258,7 @@ public class MainActivity extends Activity {
         nameParams.topMargin = dp(14);
         card.addView(appName, nameParams);
 
-        TextView tagline = text("C’est pour le travail.", 13, palette.muted, Typeface.NORMAL);
+        TextView tagline = text("Un petit logiciel open source pour simplifier le quotidien.", 13, palette.muted, Typeface.NORMAL);
         tagline.setGravity(Gravity.CENTER);
         card.addView(tagline);
 
@@ -1828,7 +1717,7 @@ public class MainActivity extends Activity {
         if (simpleCount == 0L) return;
         android.app.AlertDialog alert = new android.app.AlertDialog.Builder(this)
                 .setTitle("Remettre le compteur à zéro ?")
-                .setMessage("Le total du compteur simple sera remis à zéro.")
+                .setMessage("Le total du compteur sera réinitialisé.")
                 .setNegativeButton("Annuler", (dialog, which) -> dialog.dismiss())
                 .setPositiveButton("Réinitialiser", (dialog, which) -> {
                     simpleCount = 0L;
